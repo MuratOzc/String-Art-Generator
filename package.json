@@ -2,6 +2,7 @@
   "name": "string-art",
   "version": "2.0.0",
   "description": "Turn a photo into a string-art nail sequence, then build it step by step.",
+  "license": "CC-BY-NC-SA-4.0",
   "scripts": {
     "wasm": "node scripts/build-wasm.mjs",
     "dev": "npm run wasm && vite",

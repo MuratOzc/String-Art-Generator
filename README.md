@@ -72,3 +72,22 @@ src/main.ts        wiring
 ```
 
 Project files and `#project=` share links from the old version still open.
+
+## License
+
+© 2026 Murtileyto. Licensed under
+[Creative Commons Attribution-NonCommercial-ShareAlike 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+(CC BY-NC-SA 4.0); the full text is in [LICENSE](LICENSE).
+
+In short, you may use, copy and change this project for free, as long as you:
+
+- **give credit** to Murtileyto and link to the license,
+- **don't use it commercially**: no selling it, no paid products or services built on it,
+- **share alike**: anything you make from it must be released under this same license,
+  so it can't be turned into a closed-source product.
+
+For any other use, ask the author for permission.
+
+Third-party parts keep their own licenses: three.js (MIT), jsPDF (MIT),
+MediaPipe Tasks Vision (Apache 2.0; the face model is downloaded from Google at runtime),
+Geist fonts (SIL Open Font License 1.1), and the Mona Lisa sample image (public domain).

@@ -52,7 +52,7 @@ const en = {
   busiestNail: 'Busiest nail',
   solving: 'Solving…',
   solvedIn: 'Solved in {s}',
-  stoppedEarly: 'Stopped at {n}: more strings would only make it worse',
+  stoppedEarly: 'Stopped at {n}: no remaining string brings the tones closer to the photo',
 
   nextNail: 'Next nail',
   fromNail: 'from {n}',
@@ -165,7 +165,7 @@ const tr: Dict = {
   busiestNail: 'En yoğun çivi',
   solving: 'Hesaplanıyor…',
   solvedIn: '{s} içinde hesaplandı',
-  stoppedEarly: '{n}. hatta durdu: daha fazlası sonucu bozar',
+  stoppedEarly: '{n}. hatta durdu: kalan hiçbir hat tonları fotoğrafa yaklaştırmıyor',
 
   nextNail: 'Sıradaki çivi',
   fromNail: '{n} numaradan',

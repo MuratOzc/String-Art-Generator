@@ -23,6 +23,8 @@ export class Board3D {
   private controls: OrbitControls;
   private group = new THREE.Group();
   private strings?: THREE.LineSegments;
+  /** Thread width in scene units, for the per-frame opacity. */
+  private threadUnits = 0.12;
   private key = '';
   private seqRef?: number[];
   private running = false;
@@ -33,7 +35,7 @@ export class Board3D {
     this.renderer.domElement.className = 'board-canvas';
     host.append(this.renderer.domElement);
 
-    this.camera.position.set(0, 520, 760);
+    this.camera.position.set(0, 980, 500);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.minDistance = 200;
@@ -65,6 +67,7 @@ export class Board3D {
     const loop = () => {
       if (!this.running) return;
       this.controls.update();
+      this.fitThreadOpacity();
       this.renderer.render(this.scene, this.camera);
       requestAnimationFrame(loop);
     };
@@ -73,6 +76,21 @@ export class Board3D {
 
   stop() {
     this.running = false;
+  }
+
+  /**
+   * WebGL lines are always one device pixel wide, so a thread thinner than a
+   * pixel is shown as a fainter line: opacity = thread width in pixels, the
+   * same rule as the 2D view. Recomputed as the camera zooms.
+   */
+  private fitThreadOpacity() {
+    if (!this.strings) return;
+    const h = this.renderer.domElement.height; // device pixels
+    const dist = this.camera.position.distanceTo(this.controls.target);
+    const pxPerUnit = h / 2 / (Math.tan((this.camera.fov * Math.PI) / 360) * dist);
+    const px = this.threadUnits * pxPerUnit;
+    const mat = this.strings.material as THREE.LineBasicMaterial;
+    mat.opacity = px >= 1 ? 0.92 : Math.max(0.03, px * 0.92);
   }
 
   update(p: Board3DProps) {
@@ -99,6 +117,7 @@ export class Board3D {
 
     const SIZE = 600; // scene units across the nail ring
     const mm = SIZE / (s.boardCm * 10); // scene units per millimetre
+    this.threadUnits = s.threadMm * mm;
     const rim = SIZE * 0.04;
     const thick = 18 * mm;
     const round = s.shape === 'circle';
@@ -144,7 +163,10 @@ export class Board3D {
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       this.strings = new THREE.LineSegments(
         geo,
-        new THREE.LineBasicMaterial({ color: s.darkBoard ? 0xf4f1ea : 0x16161a, transparent: true, opacity: 0.55 }),
+        // Opacity is set every frame from the thread's on-screen width
+        // (fitThreadOpacity). depthWrite off so crossing strings all blend
+        // instead of hiding each other.
+        new THREE.LineBasicMaterial({ color: s.darkBoard ? 0xf4f1ea : 0x16161a, transparent: true, opacity: 0.2, depthWrite: false }),
       );
       this.group.add(this.strings);
     }

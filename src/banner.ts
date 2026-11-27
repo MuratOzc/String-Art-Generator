@@ -51,7 +51,9 @@ const portrait = [
   "                                       ..::;;:..                                           ",
 ];
 
+// A page can't tell whether DevTools is light or dark, so both lines carry
+// their own background and read the same in either.
 export function printBanner() {
-  console.log('%c' + portrait.join('\n'), 'font-family: monospace; color: #8a8a8f;');
-  console.log('%cMurtileyto’s Stringer', 'font: 600 18px system-ui; color: #18181a;');
+  console.log('%c' + portrait.join('\n'), 'font-family: monospace; line-height: 1.15; color: #d9dce3; background: #18181a; padding: 8px 10px;');
+  console.log('%cMurtileyto’s Stringer', 'font: 600 16px system-ui; color: #fff; background: #2f6bff; padding: 6px 12px; border-radius: 6px;');
 }

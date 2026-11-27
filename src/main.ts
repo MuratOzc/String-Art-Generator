@@ -17,8 +17,8 @@ import { fromData, fromShareHash, MAX_LINK, toFile, toShareHash } from './export
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const app = $('app');
 
-/** Solver grid size. 400 px over a 50 cm board ≈ 1.25 mm per pixel. */
-const RES = 400;
+/** Solver grid size. 600 px over a 60 cm board = 1 mm per pixel. */
+const RES = 600;
 const PHOTO_RES = 640;
 
 const store = createStore({

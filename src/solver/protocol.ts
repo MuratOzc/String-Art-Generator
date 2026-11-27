@@ -9,8 +9,10 @@ export interface SolveRequest {
   /** Square-board edge mask per nail (0 on round boards). */
   edges: Uint8Array;
   minSkip: number;
-  /** Darkness one string adds to a pixel it fully covers. */
+  /** Share of a pixel one string covers when it passes fully through it. */
   weight: number;
+  /** Error weight where the thread is already darker than the target (< 1). */
+  over: number;
   /** Total strings wanted, including those in `prefix`. */
   lines: number;
   /** Sequence to keep and continue from (at least the start nail). */

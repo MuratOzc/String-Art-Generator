@@ -3,11 +3,11 @@ import { printBanner } from './banner';
 import { layoutNails, nailUsage, threadLength, type Nail } from './geometry';
 import { detectLang, num, setLang, t, translate } from './i18n';
 import { icons } from './icons';
-import { fileToDataUrl, loadImage, luminance, lumToCanvas, toTarget, clampCrop, DEFAULT_ADJUST, DEFAULT_CROP } from './image';
+import { fileToDataUrl, loadImage, luminance, lumToCanvas, sharpen, toTarget, clampCrop, DEFAULT_ADJUST, DEFAULT_CROP } from './image';
 import { Board2D } from './render/board2d';
 import type { Board3D } from './render/board3d';
 import { Cancelled, SolverClient } from './solver/client';
-import { createStore, LIMITS, type Project, type Settings, type State, type View } from './store';
+import { createStore, LIMITS, MODEL, type Project, type Settings, type State, type View } from './store';
 import { Field } from './ui/field';
 import { openCropper } from './ui/cropper';
 import { canSpeak, speak } from './voice';
@@ -84,8 +84,14 @@ const solver = new SolverClient();
 let solveTimer = 0;
 let progressFrame = 0;
 
-/** Darkness one string adds to a pixel it fully covers. */
-const stringWeight = (s: Settings) => Math.min(1, Math.max(0.02, s.threadMm / ((s.boardCm * 10) / RES)));
+/** Share of a grid pixel one string covers: thread width ÷ pixel width. */
+const stringWeight = (s: Settings) => Math.min(1, s.threadMm / ((s.boardCm * 10) / RES));
+
+/** Weight of the error where thread is darker than the photo: < 1 lets strings cross light areas a little. */
+const OVER = 0.3;
+
+/** Sharpening before solving: strings can only draw the edges the target has. */
+const SHARPEN = { amount: 1.2, radiusMm: 2 };
 
 function scheduleSolve(delay = 180) {
   clearTimeout(solveTimer);
@@ -101,11 +107,12 @@ async function runSolve() {
   const scale = RES - 1;
   const job = {
     res: RES,
-    target: toTarget(targetLum, RES, s.shape, s.darkBoard),
+    target: toTarget(sharpen(targetLum, RES, SHARPEN.amount, SHARPEN.radiusMm / ((s.boardCm * 10) / RES)), RES, s.shape, s.darkBoard),
     nails: Float32Array.from(ns.flatMap((n) => [n.x * scale, n.y * scale])),
     edges: Uint8Array.from(ns.map((n) => n.edges)),
     minSkip: s.minSkip,
     weight: stringWeight(s),
+    over: OVER,
     lines: s.lines,
     prefix: Uint16Array.of(0),
   };
@@ -117,7 +124,7 @@ async function runSolve() {
     });
     cancelAnimationFrame(progressFrame);
     store.set((st) => ({
-      project: { ...st.project, seq: result.seq, step: 0 },
+      project: { ...st.project, seq: result.seq, step: 0, model: MODEL },
       solve: { running: false, ms: result.ms, exhausted: result.exhausted, error: null },
     }));
   } catch (e) {

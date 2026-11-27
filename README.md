@@ -18,10 +18,24 @@ English and Turkish, light and dark.
 The solver is a small Rust crate (`solver/`) compiled to WebAssembly and run in a Web
 Worker, so the page never freezes. It is greedy: from the current nail, it tries every
 nail it may reach and picks the string that most reduces the squared difference between
-the photo and the thread drawn so far. Strings are rasterised with anti-aliasing, and
-each one adds darkness in proportion to the thread's real width compared to the board,
-so thickness and board size behave physically. It stops early when no remaining string
-would improve the picture.
+the photo and the thread drawn so far. It stops early when no remaining string would
+improve the picture.
+
+- Strings are rasterised with anti-aliasing, and each covers a share of a pixel equal
+  to the thread's real width over the pixel's, so thickness and board size behave
+  physically.
+- Thread is opaque: overlapping strings approach black instead of adding up past it.
+- Being too dark counts less than being too light (0.3×), so strings can cross light
+  areas a little on their way to building up dark ones.
+- The photo is sharpened before solving (unsharp mask, 2 mm), since strings can only
+  draw the edges the target has.
+- Every candidate is ranked by a fast estimate (one read per pixel) and the best eight
+  are scored exactly.
+
+Defaults are 400 nails, 0.12 mm thread and up to 8,000 strings on a 60 cm board. That
+was the clearest setup across a test set of portraits, objects, landscapes and artwork;
+fewer nails or thicker thread lose detail quickly. Pictures work best with one subject
+filling most of the circle; flat graphics and small faces in wide shots don't.
 
 The UI is plain TypeScript (no framework) built with Vite. three.js and jsPDF are
 loaded only when you open the 3D view or export a PDF.

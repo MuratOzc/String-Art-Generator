@@ -31,7 +31,15 @@ export interface Project {
   seq: number[];
   /** Build progress: strings done (0..seq.length-1). */
   step: number;
+  /** Solver model the sequence was made with (see MODEL). */
+  model?: number;
 }
+
+/**
+ * Bump when the solver changes enough that saved sequences should be
+ * re-solved. 2 = saturating thread model with fine-thread defaults.
+ */
+export const MODEL = 2;
 
 export type View = 'thread' | 'photo' | 'split' | '3d';
 export type Mode = 'design' | 'build';
@@ -63,20 +71,20 @@ export interface State {
 
 export const DEFAULT_SETTINGS: Settings = {
   shape: 'circle',
-  nails: 240,
-  lines: 3500,
-  minSkip: 20,
-  threadMm: 0.25,
+  nails: 400,
+  lines: 8000,
+  minSkip: 33,
+  threadMm: 0.12,
   boardCm: 60,
   darkBoard: false,
   startDeg: -90,
 };
 
 export const LIMITS = {
-  nails: [60, 400, 4],
-  lines: [200, 8000, 100],
-  minSkip: [1, 60, 1],
-  threadMm: [0.1, 1.5, 0.05],
+  nails: [60, 600, 4],
+  lines: [200, 12000, 100],
+  minSkip: [1, 80, 1],
+  threadMm: [0.05, 1.5, 0.01],
   boardCm: [15, 150, 1],
 } as const;
 
@@ -94,8 +102,15 @@ function load(): Partial<{ project: Project; prefs: Prefs }> {
 
 export function createStore(initialPrefs: Prefs) {
   const saved = load();
+  // Projects from an older solver: keep the photo and board, but move to the
+  // new thread defaults and re-solve.
+  if (saved.project && saved.project.model !== MODEL) {
+    const { nails, lines, minSkip, threadMm } = DEFAULT_SETTINGS;
+    saved.project = { ...saved.project, settings: { ...saved.project.settings, nails, lines, minSkip, threadMm }, seq: [], step: 0, model: MODEL };
+  }
   let state: State = {
     project: {
+      model: MODEL,
       settings: { ...DEFAULT_SETTINGS, ...saved.project?.settings },
       image: saved.project?.image
         ? { ...saved.project.image, crop: saved.project.image.crop ?? DEFAULT_CROP, adjust: saved.project.image.adjust ?? DEFAULT_ADJUST }

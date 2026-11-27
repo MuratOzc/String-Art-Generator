@@ -108,6 +108,53 @@ export function toTarget(lum: Float32Array, size: number, shape: Shape, lightThr
   return t;
 }
 
+/** Gaussian-ish blur of a size×size grid: three box passes of radius r px. */
+export function blur(src: Float32Array, size: number, r: number): Float32Array {
+  const rad = Math.max(0, Math.round(r));
+  if (rad === 0) return src.slice();
+  let a = src.slice();
+  let b = new Float32Array(src.length);
+  const n = 2 * rad + 1;
+  const at = (v: number) => (v < 0 ? 0 : v >= size ? size - 1 : v);
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 0; y < size; y++) {
+      const row = y * size;
+      let s = 0;
+      for (let x = -rad; x <= rad; x++) s += a[row + at(x)];
+      for (let x = 0; x < size; x++) {
+        b[row + x] = s / n;
+        s += a[row + at(x + rad + 1)] - a[row + at(x - rad)];
+      }
+    }
+    [a, b] = [b, a];
+    for (let x = 0; x < size; x++) {
+      let s = 0;
+      for (let y = -rad; y <= rad; y++) s += a[at(y) * size + x];
+      for (let y = 0; y < size; y++) {
+        b[y * size + x] = s / n;
+        s += a[at(y + rad + 1) * size + x] - a[at(y - rad) * size + x];
+      }
+    }
+    [a, b] = [b, a];
+  }
+  return a;
+}
+
+/**
+ * Unsharp mask: push each pixel away from its blurred surroundings. Strings
+ * can only draw edges the target has, so crisper edges come through as
+ * crisper detail. Radius in pixels.
+ */
+export function sharpen(lum: Float32Array, size: number, amount: number, radius: number): Float32Array {
+  const soft = blur(lum, size, radius);
+  const out = new Float32Array(lum.length);
+  for (let i = 0; i < out.length; i++) {
+    const v = lum[i] + amount * (lum[i] - soft[i]);
+    out[i] = v < 0 ? 0 : v > 1 ? 1 : v;
+  }
+  return out;
+}
+
 /** Luminance → an image canvas (for previews and the Photo view). */
 export function lumToCanvas(lum: Float32Array, size: number): HTMLCanvasElement {
   const c = document.createElement('canvas');

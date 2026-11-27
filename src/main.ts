@@ -1,0 +1,566 @@
+import './styles.css';
+import { printBanner } from './banner';
+import { layoutNails, nailUsage, threadLength, type Nail } from './geometry';
+import { detectLang, num, setLang, t, translate } from './i18n';
+import { icons } from './icons';
+import { fileToDataUrl, loadImage, luminance, lumToCanvas, toTarget, clampCrop, DEFAULT_ADJUST, DEFAULT_CROP } from './image';
+import { Board2D } from './render/board2d';
+import type { Board3D } from './render/board3d';
+import { Cancelled, SolverClient } from './solver/client';
+import { createStore, LIMITS, type Project, type Settings, type State, type View } from './store';
+import { Field } from './ui/field';
+import { openCropper } from './ui/cropper';
+import { canSpeak, speak } from './voice';
+import { download, exportPdf, exportPng, exportSvg } from './export/files';
+import { fromData, fromShareHash, MAX_LINK, toFile, toShareHash } from './export/project';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const app = $('app');
+
+/** Solver grid size. 400 px over a 50 cm board ≈ 1.25 mm per pixel. */
+const RES = 400;
+const PHOTO_RES = 640;
+
+const store = createStore({
+  lang: detectLang(),
+  theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
+  view: 'thread',
+  voice: false,
+  speed: 4,
+});
+setLang(store.get().prefs.lang);
+
+// ---- Derived data, recomputed only when its inputs change ------------------
+
+let nails: Nail[] = [];
+let nailsKey = '';
+function getNails(s: Settings) {
+  const key = `${s.shape}/${s.nails}/${s.startDeg}`;
+  if (key !== nailsKey) {
+    nailsKey = key;
+    nails = layoutNails(s.shape, s.nails, s.startDeg);
+  }
+  return nails;
+}
+
+let photoImg: HTMLImageElement | null = null;
+let photoSrc = '';
+let photoLoad: Promise<HTMLImageElement> | null = null;
+let photoCanvas: HTMLCanvasElement | null = null;
+let photoKey = '';
+let targetLum: Float32Array | null = null;
+
+/** Load the project image and rebuild the grayscale versions when it changes. */
+async function refreshPhoto(p: Project) {
+  if (!p.image) {
+    photoImg = photoCanvas = targetLum = null;
+    photoSrc = photoKey = '';
+    photoLoad = null;
+    return;
+  }
+  if (p.image.src !== photoSrc) {
+    photoSrc = p.image.src;
+    photoImg = null;
+    photoLoad = loadImage(p.image.src);
+  }
+  // Concurrent callers share one load instead of racing past a half-loaded image.
+  const img = await photoLoad;
+  if (p.image.src !== photoSrc) return; // superseded while loading
+  photoImg = img;
+  const key = `${photoSrc.length}:${photoSrc.slice(-32)}/${JSON.stringify(p.image.crop)}/${JSON.stringify(p.image.adjust)}`;
+  if (key !== photoKey && photoImg) {
+    photoKey = key;
+    const crop = clampCrop(p.image.crop, photoImg.naturalWidth, photoImg.naturalHeight);
+    photoCanvas = lumToCanvas(luminance(photoImg, crop, p.image.adjust, PHOTO_RES), PHOTO_RES);
+    targetLum = luminance(photoImg, crop, p.image.adjust, RES);
+    const thumb = $<HTMLCanvasElement>('thumb');
+    thumb.getContext('2d')!.drawImage(photoCanvas, 0, 0, thumb.width, thumb.height);
+  }
+}
+
+// ---- Solving ---------------------------------------------------------------
+
+const solver = new SolverClient();
+let solveTimer = 0;
+let progressFrame = 0;
+
+/** Darkness one string adds to a pixel it fully covers. */
+const stringWeight = (s: Settings) => Math.min(1, Math.max(0.02, s.threadMm / ((s.boardCm * 10) / RES)));
+
+function scheduleSolve(delay = 180) {
+  clearTimeout(solveTimer);
+  solveTimer = window.setTimeout(runSolve, delay);
+}
+
+async function runSolve() {
+  const { project } = store.get();
+  await refreshPhoto(project);
+  if (!targetLum) return;
+  const s = project.settings;
+  const ns = getNails(s);
+  const scale = RES - 1;
+  const job = {
+    res: RES,
+    target: toTarget(targetLum, RES, s.shape, s.darkBoard),
+    nails: Float32Array.from(ns.flatMap((n) => [n.x * scale, n.y * scale])),
+    edges: Uint8Array.from(ns.map((n) => n.edges)),
+    minSkip: s.minSkip,
+    weight: stringWeight(s),
+    lines: s.lines,
+    prefix: Uint16Array.of(0),
+  };
+  store.set({ solve: { running: true, ms: 0, exhausted: false, error: null } });
+  try {
+    const result = await solver.run(job, (seq) => {
+      cancelAnimationFrame(progressFrame);
+      progressFrame = requestAnimationFrame(() => store.project({ seq: [...seq], step: 0 }));
+    });
+    cancelAnimationFrame(progressFrame);
+    store.set((st) => ({
+      project: { ...st.project, seq: result.seq, step: 0 },
+      solve: { running: false, ms: result.ms, exhausted: result.exhausted, error: null },
+    }));
+  } catch (e) {
+    if (e instanceof Cancelled) return;
+    store.set({ solve: { running: false, ms: 0, exhausted: false, error: (e as Error).message } });
+  }
+}
+
+// ---- Guarding build progress ------------------------------------------------
+
+function confirmReset(): Promise<boolean> {
+  const { project } = store.get();
+  if (project.step === 0) return Promise.resolve(true);
+  const dialog = $<HTMLDialogElement>('confirm');
+  if (dialog.open) return Promise.resolve(false);
+  $('confirmBody').textContent = t('confirmResetBody', { n: num(project.step) });
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise((r) => dialog.addEventListener('close', () => r(dialog.returnValue === 'ok'), { once: true }));
+}
+
+/** Apply a change that invalidates the sequence, asking first if a build is under way. */
+async function changeDesign(apply: () => void) {
+  if (!(await confirmReset())) {
+    render(store.get());
+    return;
+  }
+  stopPlaying();
+  apply();
+  store.project({ step: 0 });
+  scheduleSolve();
+}
+
+// ---- Images ----------------------------------------------------------------
+
+async function useImageFile(file: File) {
+  if (!file.type.startsWith('image/')) return toast(t('badImage'));
+  try {
+    const src = await fileToDataUrl(file);
+    await changeDesign(() =>
+      store.project({ image: { src, name: file.name || 'image', crop: DEFAULT_CROP, adjust: DEFAULT_ADJUST }, seq: [] }),
+    );
+  } catch {
+    toast(t('badImage'));
+  }
+}
+
+$('fileInput').addEventListener('change', (e) => {
+  const input = e.target as HTMLInputElement;
+  const f = input.files?.[0];
+  input.value = '';
+  if (f) useImageFile(f);
+});
+const pickImage = () => $('fileInput').click();
+$('chooseBtn').addEventListener('click', pickImage);
+$('replaceBtn').addEventListener('click', pickImage);
+$('emptyPick').addEventListener('click', pickImage);
+
+/** Public-domain sample (Mona Lisa) so the app can be tried without a photo. */
+async function useSample() {
+  const blob = await fetch(`${import.meta.env.BASE_URL}sample.jpg`).then((r) => r.blob());
+  const src = await fileToDataUrl(blob);
+  await changeDesign(() =>
+    store.project({ image: { src, name: 'Mona Lisa', crop: { cx: 0.5, cy: 0.37, zoom: 1.7 }, adjust: { brightness: 5, contrast: 25 } }, seq: [] }),
+  );
+}
+$('sampleBtn').addEventListener('click', useSample);
+
+$('cropBtn').addEventListener('click', async () => {
+  const { project } = store.get();
+  if (!project.image) return;
+  await refreshPhoto(project);
+  if (!photoImg) return;
+  const result = await openCropper(photoImg, project.settings.shape, project.image.crop, project.image.adjust);
+  if (result) {
+    await changeDesign(() => store.project({ image: { ...store.get().project.image!, ...result } }));
+  }
+});
+
+// Drag & drop and paste anywhere.
+let dragDepth = 0;
+window.addEventListener('dragenter', (e) => {
+  if (!e.dataTransfer?.types.includes('Files')) return;
+  dragDepth++;
+  $('dropOverlay').hidden = false;
+});
+window.addEventListener('dragleave', () => {
+  if (--dragDepth <= 0) {
+    dragDepth = 0;
+    $('dropOverlay').hidden = true;
+  }
+});
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  $('dropOverlay').hidden = true;
+  const f = e.dataTransfer?.files[0];
+  if (!f) return;
+  if (f.name.endsWith('.json')) openProjectFile(f);
+  else useImageFile(f);
+});
+window.addEventListener('paste', (e) => {
+  const item = [...(e.clipboardData?.items ?? [])].find((i) => i.type.startsWith('image/'));
+  const f = item?.getAsFile();
+  if (f) useImageFile(f);
+});
+
+// ---- Design controls --------------------------------------------------------
+
+const settingFields = [...document.querySelectorAll<HTMLElement>('#designPanel .field')].map((el) => {
+  const key = el.dataset.key as keyof typeof LIMITS;
+  const [min, max, step] = LIMITS[key];
+  return new Field(el, {
+    min, max, step,
+    get: () => store.get().project.settings[key],
+    set: (v) => {
+      if (v === store.get().project.settings[key]) return;
+      // Thickness and size only change how heavy each string is, but that
+      // still changes which strings win, so every setting re-solves.
+      changeDesign(() => store.settings({ [key]: v }));
+    },
+  });
+});
+
+const speedField = new Field(document.querySelector<HTMLElement>('#buildPanel .field')!, {
+  min: 1, max: 20, step: 0.5,
+  get: () => store.get().prefs.speed,
+  set: (v) => {
+    store.prefs({ speed: v });
+    if (store.get().playing) startPlaying();
+  },
+});
+
+document.querySelectorAll<HTMLButtonElement>('#shapeSeg button').forEach((b) =>
+  b.addEventListener('click', () => {
+    const shape = b.dataset.shape as Settings['shape'];
+    if (shape !== store.get().project.settings.shape) changeDesign(() => store.settings({ shape, startDeg: -90 }));
+  }),
+);
+document.querySelectorAll<HTMLButtonElement>('#boardSeg button').forEach((b) =>
+  b.addEventListener('click', () => {
+    const darkBoard = b.dataset.dark === '1';
+    if (darkBoard !== store.get().project.settings.darkBoard) changeDesign(() => store.settings({ darkBoard }));
+  }),
+);
+document.querySelectorAll<HTMLButtonElement>('#views button').forEach((b) =>
+  b.addEventListener('click', () => store.prefs({ view: b.dataset.view as View })),
+);
+document.querySelectorAll<HTMLButtonElement>('.mode-switch button').forEach((b) =>
+  b.addEventListener('click', () => setMode(b.dataset.mode as State['mode'])),
+);
+
+function setMode(mode: State['mode']) {
+  if (mode === 'build' && store.get().project.seq.length < 2) return toast(t('nothingYet'));
+  if (mode === 'design') stopPlaying();
+  store.set({ mode });
+}
+
+$('primaryBtn').addEventListener('click', () => setMode(store.get().mode === 'design' ? 'build' : 'design'));
+
+$('langBtn').addEventListener('click', () => {
+  store.prefs({ lang: store.get().prefs.lang === 'en' ? 'tr' : 'en' });
+});
+$('themeBtn').addEventListener('click', () => {
+  store.prefs({ theme: store.get().prefs.theme === 'dark' ? 'light' : 'dark' });
+});
+
+// Bottom sheet on phones.
+$('sheetHandle').addEventListener('click', () => $('inspector').classList.toggle('open'));
+
+// ---- Build mode -------------------------------------------------------------
+
+let playTimer = 0;
+
+function goTo(step: number, announce = true) {
+  const { project } = store.get();
+  const last = Math.max(0, project.seq.length - 1);
+  const s = Math.min(last, Math.max(0, step));
+  if (s === project.step) return;
+  store.project({ step: s });
+  if (announce && store.get().prefs.voice && s < last) speak(String(project.seq[s + 1] + 1));
+}
+
+function startPlaying() {
+  clearInterval(playTimer);
+  const { project } = store.get();
+  if (project.step >= project.seq.length - 1) goTo(0, false);
+  store.set({ playing: true });
+  const tick = () => {
+    const st = store.get();
+    if (st.project.step >= st.project.seq.length - 1) return stopPlaying();
+    goTo(st.project.step + 1);
+  };
+  playTimer = window.setInterval(tick, store.get().prefs.speed * 1000);
+}
+
+function stopPlaying() {
+  clearInterval(playTimer);
+  if (store.get().playing) store.set({ playing: false });
+}
+
+const togglePlay = () => (store.get().playing ? stopPlaying() : startPlaying());
+$('playBtn').addEventListener('click', togglePlay);
+$('prevBtn').addEventListener('click', () => { stopPlaying(); goTo(store.get().project.step - 1); });
+$('nextBtn').addEventListener('click', () => goTo(store.get().project.step + 1));
+$('nextNum').addEventListener('click', () => goTo(store.get().project.step + 1));
+$('scrub').addEventListener('input', (e) => { stopPlaying(); goTo(Number((e.target as HTMLInputElement).value), false); });
+$('restartBtn').addEventListener('click', () => { stopPlaying(); goTo(0, false); });
+$<HTMLInputElement>('voiceToggle').addEventListener('change', (e) => store.prefs({ voice: (e.target as HTMLInputElement).checked }));
+if (!canSpeak()) $('voiceToggle').closest('label')!.hidden = true;
+
+window.addEventListener('keydown', (e) => {
+  const tag = (e.target as HTMLElement).tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || document.querySelector('dialog[open]')) return;
+  if (e.key === 'Escape') closeMenu();
+  if (store.get().mode !== 'build') return;
+  if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); goTo(store.get().project.step + 1); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); stopPlaying(); goTo(store.get().project.step - 1); }
+});
+
+// ---- Export menu --------------------------------------------------------------
+
+const menu = $('exportMenu');
+const menuBtn = $('exportBtn');
+function closeMenu() {
+  menu.hidden = true;
+  menuBtn.setAttribute('aria-expanded', 'false');
+}
+menuBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  menu.hidden = !menu.hidden;
+  menuBtn.setAttribute('aria-expanded', String(!menu.hidden));
+  if (!menu.hidden) menu.querySelector('button')?.focus();
+});
+document.addEventListener('click', (e) => { if (!menu.contains(e.target as Node)) closeMenu(); });
+
+menu.addEventListener('click', async (e) => {
+  const kind = (e.target as HTMLElement).closest<HTMLElement>('[data-export]')?.dataset.export;
+  if (!kind) return;
+  closeMenu();
+  const { project } = store.get();
+  if (kind === 'open') return $('projectInput').click();
+  if (kind === 'save') {
+    return download(`string-art-project.json`, new Blob([JSON.stringify(toFile(project))], { type: 'application/json' }));
+  }
+  if (project.seq.length < 2) return toast(t('nothingYet'));
+  if (kind === 'pdf') await exportPdf(project);
+  else if (kind === 'svg') exportSvg(project);
+  else if (kind === 'png') exportPng(project);
+  else if (kind === 'link') {
+    const hash = await toShareHash(project);
+    if (hash.length > MAX_LINK) return toast(t('linkTooLong'));
+    const url = location.origin + location.pathname + hash;
+    await navigator.clipboard.writeText(url).then(() => toast(t('linkCopied')), () => prompt('', url));
+  }
+});
+
+async function openProjectFile(f: File) {
+  try {
+    loadProject(fromData(JSON.parse(await f.text())));
+  } catch {
+    toast(t('badFile'));
+  }
+}
+$('projectInput').addEventListener('change', (e) => {
+  const input = e.target as HTMLInputElement;
+  const f = input.files?.[0];
+  input.value = '';
+  if (f) openProjectFile(f);
+});
+
+async function loadProject(p: Project) {
+  if (!(await confirmReset())) return;
+  stopPlaying();
+  store.set({ project: p, mode: 'design', solve: { running: false, ms: 0, exhausted: false, error: null } });
+  await refreshPhoto(p);
+  if (p.seq.length < 2 && p.image) scheduleSolve(0);
+  render(store.get());
+}
+
+// ---- Toast ------------------------------------------------------------------
+
+let toastTimer = 0;
+function toast(msg: string) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+// ---- Rendering ----------------------------------------------------------------
+
+const board2d = new Board2D($('layer2d'));
+let board3d: Board3D | null = null;
+let loading3d = false;
+
+async function ensure3d() {
+  if (board3d || loading3d) return;
+  loading3d = true;
+  const { Board3D } = await import('./render/board3d');
+  board3d = new Board3D($('layer3d'));
+  loading3d = false;
+  render(store.get());
+}
+
+function setSelected(selector: string, pick: (b: HTMLElement) => boolean) {
+  document.querySelectorAll<HTMLElement>(selector).forEach((b) => b.setAttribute('aria-selected', String(pick(b))));
+}
+
+let lastLang = '';
+function render(st: State) {
+  const { project: p, prefs, mode } = st;
+  const s = p.settings;
+  const ns = getNails(s);
+  const total = Math.max(0, p.seq.length - 1);
+  const build = mode === 'build';
+
+  // Language + theme
+  if (prefs.lang !== lastLang) {
+    lastLang = prefs.lang;
+    setLang(prefs.lang);
+    translate();
+    settingFields.forEach((f) => f.translate());
+    speedField.translate();
+    $('langBtn').textContent = prefs.lang === 'en' ? 'TR' : 'EN';
+  }
+  document.documentElement.dataset.theme = prefs.theme;
+  $('themeBtn').innerHTML = prefs.theme === 'dark' ? icons.sun : icons.moon;
+  $('themeBtn').title = t(prefs.theme === 'dark' ? 'themeLight' : 'themeDark');
+
+  app.dataset.mode = mode;
+  setSelected('.mode-switch button', (b) => b.dataset.mode === mode);
+  setSelected('#views button', (b) => b.dataset.view === prefs.view);
+  setSelected('#shapeSeg button', (b) => b.dataset.shape === s.shape);
+  setSelected('#boardSeg button', (b) => (b.dataset.dark === '1') === s.darkBoard);
+  $('primaryBtn').textContent = t(build ? 'backToDesign' : 'buildThis');
+
+  // Image section
+  const hasImage = !!p.image;
+  $('imageRow').hidden = !hasImage;
+  $('chooseBtn').hidden = hasImage;
+  $('chooseBtn').innerHTML = `${icons.image}<span>${t('choosePhoto')}</span>`;
+  $('imageName').textContent = p.image?.name || '—';
+  $('empty').hidden = hasImage || p.seq.length > 1;
+
+  settingFields.forEach((f) => f.sync());
+  speedField.sync();
+
+  // Result stats
+  if (total > 0) {
+    const use = nailUsage(ns.length, p.seq);
+    let busiest = 0;
+    for (let i = 1; i < use.length; i++) if (use[i] > use[busiest]) busiest = i;
+    $('statThread').textContent = `${num(threadLength(ns, p.seq, s.boardCm))} m`;
+    $('statNails').textContent = `${num(use.filter((u) => u > 0).length)} / ${num(ns.length)}`;
+    $('statBusiest').textContent = `#${busiest + 1} · ${use[busiest]}×`;
+  } else {
+    ['statThread', 'statNails', 'statBusiest'].forEach((id) => ($(id).textContent = '–'));
+  }
+
+  // Status chip (design mode)
+  const status = $('status');
+  if (st.solve.error) status.innerHTML = `<span class="err">${st.solve.error}</span>`;
+  else if (st.solve.running) {
+    const pct = Math.round((total / s.lines) * 100);
+    status.innerHTML = `<span class="spin"></span>${t('solving')} <b>${pct}%</b>`;
+  } else if (total > 0) {
+    const parts = [`<b>${num(total)}</b>&nbsp;${t('stringsWord')}`, `<b>${num(threadLength(ns, p.seq, s.boardCm))} m</b>`];
+    if (st.solve.ms) parts.push(t('solvedIn', { s: `<b>${num(st.solve.ms / 1000, 1)} s</b>` }));
+    if (st.solve.exhausted) parts.push(t('stoppedEarly', { n: num(total) }));
+    status.innerHTML = parts.join('<span style="opacity:.4">·</span>');
+  } else status.innerHTML = '';
+
+  // Build panel + player
+  const step = Math.min(p.step, total);
+  const next = p.seq[step + 1];
+  const done = step >= total;
+  $('nextNum').textContent = done ? '✓' : String(next + 1);
+  $('nextFrom').textContent = done ? t('finished') : t('fromNail', { n: p.seq[step] + 1 });
+  $('queue').innerHTML = p.seq.slice(step + 2, step + 8).map((n) => `<span>${n + 1}</span>`).join('');
+  $('stepText').textContent = t('stepOf', { a: num(step), b: num(total) });
+  $('stepBar').style.width = `${total ? (step / total) * 100 : 0}%`;
+  $<HTMLInputElement>('voiceToggle').checked = prefs.voice;
+  $('playerNext').textContent = done ? '✓' : String(next + 1);
+  $('playerFrom').textContent = done ? t('finished') : t('fromNail', { n: p.seq[step] + 1 });
+  $('playBtn').innerHTML = st.playing ? icons.pause : icons.play;
+  $('playBtn').setAttribute('aria-label', t(st.playing ? 'pause' : 'play'));
+  $('prevBtn').innerHTML = icons.prev;
+  $('nextBtn').innerHTML = icons.next;
+  const scrub = $<HTMLInputElement>('scrub');
+  scrub.max = String(total);
+  scrub.value = String(step);
+  scrub.style.setProperty('--fill', `${total ? (step / total) * 100 : 0}%`);
+  $('scrubText').textContent = `${num(step)} / ${num(total)}`;
+
+  // Board
+  const upto = build ? step : total;
+  const is3d = prefs.view === '3d';
+  $('layer2d').hidden = is3d;
+  $('layer3d').hidden = !is3d;
+  if (is3d) {
+    ensure3d();
+    board3d?.start();
+    board3d?.update({ settings: s, nails: ns, seq: p.seq, upto });
+  } else {
+    board3d?.stop();
+    board2d.update({
+      settings: s,
+      nails: ns,
+      seq: p.seq,
+      upto,
+      guide: build,
+      view: prefs.view === '3d' ? 'thread' : prefs.view,
+      photo: photoCanvas,
+    });
+  }
+}
+
+store.subscribe((st, prev) => {
+  if (st.project.image !== prev.project.image) refreshPhoto(st.project).then(() => render(store.get()));
+  render(st);
+});
+
+// ---- Boot ---------------------------------------------------------------------
+
+$('empty').querySelector('.empty-icon')!.innerHTML = icons.image;
+document.querySelector('.brand-mark')!.innerHTML = icons.logo;
+document.querySelector('#exportBtn .chev')!.innerHTML = icons.chevron;
+printBanner();
+
+(async () => {
+  const shared = await fromShareHash(location.hash).catch(() => null);
+  if (shared) {
+    history.replaceState(null, '', location.pathname + location.search);
+    await loadProject(shared);
+    return;
+  }
+  const { project } = store.get();
+  await refreshPhoto(project).catch(() => store.project({ image: null }));
+  render(store.get());
+  if (project.image && project.seq.length < 2) scheduleSolve(0);
+  if (new URLSearchParams(location.search).has('sample')) useSample();
+})();

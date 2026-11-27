@@ -13,15 +13,11 @@ export interface Board3DProps {
 
 /**
  * Orbitable 3D model of the board, 1 scene unit = 1 mm at a 60 cm board.
- * The camera can go right up to the board, like the old app: no zoom or tilt
- * limits and a 0.1 unit near plane.
- *
- * Strings are drawn two ways and switched every frame by how wide one thread
- * is on screen:
- * - thinner than a pixel (zoomed out): 1 px lines whose opacity is the
- *   thread's pixel width, so the picture reads like the 2D view;
- * - wider than that (zoomed in): real tubes at the thread's diameter, so up
- *   close you see actual threads stacking on the nails.
+ * Built the way the old app did it, because its previews matched real
+ * builds: every string is a real tube at the thread's diameter, 70% opaque,
+ * at every zoom level (the GPU's anti-aliasing blends threads thinner than a
+ * pixel), and the camera can go right up to the board (no zoom or tilt
+ * limits, 0.1 unit near plane).
  *
  * Geometry is rebuilt only when the design changes; stepping through the
  * build just changes how many strings are drawn.
@@ -32,10 +28,7 @@ export class Board3D {
   private camera = new THREE.PerspectiveCamera(45, 1, 0.1, 5000);
   private controls: OrbitControls;
   private group = new THREE.Group();
-  private lines?: THREE.LineSegments;
   private tubes?: THREE.InstancedMesh;
-  /** Thread width in scene units. */
-  private threadUnits = 0.12;
   private key = '';
   private seqRef?: number[];
   private running = false;
@@ -75,7 +68,6 @@ export class Board3D {
     const loop = () => {
       if (!this.running) return;
       this.controls.update();
-      this.fitThread();
       this.renderer.render(this.scene, this.camera);
       requestAnimationFrame(loop);
     };
@@ -84,19 +76,6 @@ export class Board3D {
 
   stop() {
     this.running = false;
-  }
-
-  /** Pick lines or tubes from the thread's on-screen width (see class doc). */
-  private fitThread() {
-    if (!this.lines || !this.tubes) return;
-    const h = this.renderer.domElement.height; // device pixels
-    const dist = this.camera.position.distanceTo(this.controls.target);
-    const pxPerUnit = h / 2 / (Math.tan((this.camera.fov * Math.PI) / 360) * dist);
-    const px = this.threadUnits * pxPerUnit;
-    const close = px >= 1.5;
-    this.tubes.visible = close;
-    this.lines.visible = !close;
-    (this.lines.material as THREE.LineBasicMaterial).opacity = Math.min(0.92, Math.max(0.03, px * 0.92));
   }
 
   update(p: Board3DProps) {
@@ -108,7 +87,6 @@ export class Board3D {
       this.rebuild(p);
     }
     const n = Math.max(0, Math.min(p.upto, p.seq.length - 1));
-    if (this.lines) this.lines.geometry.setDrawRange(0, n * 2);
     if (this.tubes) this.tubes.count = n;
   }
 
@@ -121,11 +99,10 @@ export class Board3D {
         (Array.isArray(m.material) ? m.material : [m.material]).forEach((mat) => mat?.dispose());
       });
     }
-    this.lines = this.tubes = undefined;
+    this.tubes = undefined;
 
     const SIZE = 600; // scene units across the nail ring
     const mm = SIZE / (s.boardCm * 10); // scene units per millimetre
-    this.threadUnits = s.threadMm * mm;
     const rim = SIZE * 0.04;
     const thick = 18 * mm;
     const round = s.shape === 'circle';
@@ -180,22 +157,13 @@ export class Board3D {
     if (seq.length < 2) return;
     const count = seq.length - 1;
 
-    // Far: lines (depthWrite off so crossings blend instead of hiding each other).
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(ends, 3));
-    this.lines = new THREE.LineSegments(
-      geo,
-      new THREE.LineBasicMaterial({ color: threadColor, transparent: true, opacity: 0.2, depthWrite: false }),
-    );
-    this.group.add(this.lines);
-
-    // Close: one tube per string at the real thread diameter.
-    const r = this.threadUnits / 2;
-    const tubeGeo = new THREE.CylinderGeometry(r, r, 1, 6, 1, true);
+    // One tube per string at the real thread diameter, like the old app.
+    const r = (s.threadMm * mm) / 2;
+    const tubeGeo = new THREE.CylinderGeometry(r, r, 1, 5);
     tubeGeo.rotateX(Math.PI / 2); // length along z, so lookAt aims it
     this.tubes = new THREE.InstancedMesh(
       tubeGeo,
-      new THREE.MeshStandardMaterial({ color: threadColor, roughness: 0.7 }),
+      new THREE.MeshPhongMaterial({ color: threadColor, transparent: true, opacity: 0.7 }),
       count,
     );
     const dummy = new THREE.Object3D();
@@ -211,7 +179,6 @@ export class Board3D {
       this.tubes.setMatrixAt(i, dummy.matrix);
     }
     this.tubes.instanceMatrix.needsUpdate = true;
-    this.tubes.visible = false;
     this.group.add(this.tubes);
   }
 

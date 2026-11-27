@@ -148,6 +148,8 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 0; bo
 .app[data-mode='design'] #buildPanel, .app[data-mode='build'] #designPanel { display: none; }
 
 .image-row { display: flex; gap: 12px; align-items: center; }
+.face-row { margin: 14px 0 0; }
+.face-row small { display: block; color: var(--muted); font-size: 11px; margin-top: 1px; }
 .thumb { width: 44px; height: 44px; border-radius: 9px; background: var(--sunken); flex: none; }
 .image-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .image-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -36,7 +36,10 @@ pub struct Solver {
     want: Vec<f32>,
     /// Per pixel: 1 − darkness, the uncovered share left.
     open: Vec<f32>,
-    /// Per pixel: error reduction if a string covered it fully (w = 1).
+    /// Per pixel: how much its error counts (1 = normal). Lets faces, eyes
+    /// and mouths pull more strings than background.
+    importance: Vec<f32>,
+    /// Per pixel: weighted error reduction if a string covered it fully (w = 1).
     /// Thread covers only a small share of a pixel, so a string's effect is
     /// almost exactly proportional to w, and Σ w·unit ranks candidates with
     /// one read per pixel. The finalists are then scored exactly.
@@ -62,6 +65,7 @@ impl Solver {
     pub fn new(
         res: usize,
         target: &[f32],
+        importance: Option<&[f32]>,
         nails: &[(f32, f32)],
         edges: &[u8],
         min_skip: usize,
@@ -80,12 +84,21 @@ impl Solver {
             want[y * stride..y * stride + res].copy_from_slice(&target[y * res..(y + 1) * res]);
         }
         let open = vec![1.0f32; len];
-        let unit = want.iter().map(|&x| err(x, over) - err(x - weight, over)).collect();
+        // Padding pixels count normally.
+        let mut imp = vec![1.0f32; len];
+        if let Some(m) = importance {
+            assert_eq!(m.len(), res * res, "importance must be res*res");
+            for y in 0..res {
+                imp[y * stride..y * stride + res].copy_from_slice(&m[y * res..(y + 1) * res]);
+            }
+        }
+        let unit = want.iter().zip(&imp).map(|(&x, &k)| k * (err(x, over) - err(x - weight, over))).collect();
         Solver {
             res,
             stride,
             want,
             open,
+            importance: imp,
             unit,
             nails: nails.to_vec(),
             edges: edges.to_vec(),
@@ -161,11 +174,11 @@ impl Solver {
     /// x more darkness that receives δ = k·w·open goes from E(x) to E(x − δ);
     /// see [`err`].
     pub fn score(&self, a: usize, b: usize) -> f32 {
-        let (k, over, want, open) = (self.weight, self.over, &self.want, &self.open);
+        let (k, over, want, open, imp) = (self.weight, self.over, &self.want, &self.open, &self.importance);
         let mut gain = 0.0f32;
         self.trace(a, b, |i, w| {
             let x = want[i];
-            gain += err(x, over) - err(x - k * w * open[i], over);
+            gain += imp[i] * (err(x, over) - err(x - k * w * open[i], over));
         });
         gain
     }
@@ -190,7 +203,7 @@ impl Solver {
             let o = self.open[i] - d;
             self.want[i] = x;
             self.open[i] = o;
-            self.unit[i] = err(x, over) - err(x - k * o, over);
+            self.unit[i] = self.importance[i] * (err(x, over) - err(x - k * o, over));
         }
         self.mark_used(a, b);
         self.current = b;
@@ -288,8 +301,9 @@ pub unsafe extern "C" fn sa_free(ptr: *mut u8, len: usize) {
     drop(Vec::from_raw_parts(ptr as *mut u64, 0, len.div_ceil(8)));
 }
 
-/// Create a solver. `target` holds res*res f32 darkness values, `nails`
-/// holds n (x, y) f32 pairs in pixel space, `edges` holds n u8 masks.
+/// Create a solver. `target` holds res*res f32 darkness values,
+/// `importance` res*res f32 weights (or null for all 1), `nails` n (x, y)
+/// f32 pairs in pixel space, `edges` n u8 masks.
 ///
 /// # Safety
 /// Pointers must reference buffers of the stated sizes.
@@ -297,6 +311,7 @@ pub unsafe extern "C" fn sa_free(ptr: *mut u8, len: usize) {
 pub unsafe extern "C" fn sa_new(
     res: usize,
     target: *const f32,
+    importance: *const f32,
     nails: *const f32,
     edges: *const u8,
     n: usize,
@@ -306,10 +321,11 @@ pub unsafe extern "C" fn sa_new(
     start: usize,
 ) -> *mut Solver {
     let target = std::slice::from_raw_parts(target, res * res);
+    let importance = (!importance.is_null()).then(|| std::slice::from_raw_parts(importance, res * res));
     let flat = std::slice::from_raw_parts(nails, n * 2);
     let nails: Vec<(f32, f32)> = flat.chunks_exact(2).map(|c| (c[0], c[1])).collect();
     let edges = std::slice::from_raw_parts(edges, n);
-    Box::into_raw(Box::new(Solver::new(res, target, &nails, edges, min_skip, weight, over, start)))
+    Box::into_raw(Box::new(Solver::new(res, target, importance, &nails, edges, min_skip, weight, over, start)))
 }
 
 /// # Safety
@@ -358,7 +374,7 @@ mod tests {
     }
 
     fn solver(res: usize, target: &[f32], nails: &[(f32, f32)], min_skip: usize, weight: f32, over: f32) -> Solver {
-        Solver::new(res, target, nails, &vec![0; nails.len()], min_skip, weight, over, 0)
+        Solver::new(res, target, None, nails, &vec![0; nails.len()], min_skip, weight, over, 0)
     }
 
     #[test]
@@ -501,7 +517,7 @@ mod tests {
         let res = 32;
         let nails = [(0.0, 0.0), (15.0, 0.0), (31.0, 0.0), (31.0, 31.0)];
         let edges = [0b0001, 0b0001, 0b0011, 0b0010];
-        let s = Solver::new(res, &vec![1.0; res * res], &nails, &edges, 1, 0.5, DEFAULT_OVER, 0);
+        let s = Solver::new(res, &vec![1.0; res * res], None, &nails, &edges, 1, 0.5, DEFAULT_OVER, 0);
         assert!(!s.allowed(0, 1));
         assert!(!s.allowed(1, 2));
         assert!(s.allowed(0, 3));
@@ -532,5 +548,31 @@ mod tests {
         assert!(steps >= 100, "ran {steps} steps");
         assert!(close == steps, "picks within 1% of best: {close}/{steps}");
         assert!(exact * 100 >= steps * 95, "exact best picked: {exact}/{steps}");
+    }
+
+    #[test]
+    fn importance_pulls_strings_toward_weighted_areas() {
+        // Two equally dark bands; weighting the lower one must make the first
+        // string go through it instead of the upper one.
+        let res = 64;
+        let mut t = vec![0.0f32; res * res];
+        let mut w = vec![1.0f32; res * res];
+        for x in 0..res {
+            for y in 18..22 {
+                t[y * res + x] = 1.0;
+            }
+            for y in 42..46 {
+                t[y * res + x] = 1.0;
+                w[y * res + x] = 4.0;
+            }
+        }
+        let nails = ring(32, res);
+        let pick = |imp: Option<&[f32]>| {
+            let mut s = Solver::new(res, &t, imp, &nails, &[0; 32], 2, 0.5, DEFAULT_OVER, 6);
+            let b = s.step().unwrap();
+            // y of the string's midpoint
+            (nails[6].1 + nails[b].1) / 2.0
+        };
+        assert!(pick(Some(&w)) > 32.0, "weighted pick should cross the lower band");
     }
 }

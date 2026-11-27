@@ -13,6 +13,8 @@ export interface SolveRequest {
   weight: number;
   /** Error weight where the thread is already darker than the target (< 1). */
   over: number;
+  /** Optional res*res per-pixel importance (faces); null = all 1. */
+  importance: Float32Array | null;
   /** Total strings wanted, including those in `prefix`. */
   lines: number;
   /** Sequence to keep and continue from (at least the start nail). */

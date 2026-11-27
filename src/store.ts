@@ -52,6 +52,8 @@ export interface Prefs {
   voice: boolean;
   /** Seconds per string when auto-advancing. */
   speed: number;
+  /** Detect faces and spend more strings on eyes, nose and mouth. */
+  faces: boolean;
 }
 
 export interface Solve {

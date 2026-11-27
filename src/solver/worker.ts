@@ -6,7 +6,7 @@ interface SolverExports {
   memory: WebAssembly.Memory;
   sa_alloc(len: number): number;
   sa_free(ptr: number, len: number): void;
-  sa_new(res: number, target: number, nails: number, edges: number, n: number, minSkip: number, weight: number, over: number, start: number): number;
+  sa_new(res: number, target: number, importance: number, nails: number, edges: number, n: number, minSkip: number, weight: number, over: number, start: number): number;
   sa_replay(s: number, seq: number, len: number): void;
   sa_step(s: number, max: number, out: number): number;
   sa_drop(s: number): void;
@@ -34,9 +34,10 @@ self.onmessage = async ({ data: job }: MessageEvent<SolveRequest>) => {
     const nails = copy(job.nails);
     const edges = copy(job.edges);
     const prefix = copy(job.prefix);
-    const s = x.sa_new(job.res, target.ptr, nails.ptr, edges.ptr, n, job.minSkip, job.weight, job.over, job.prefix[0] ?? 0);
+    const importance = job.importance ? copy(job.importance) : null;
+    const s = x.sa_new(job.res, target.ptr, importance?.ptr ?? 0, nails.ptr, edges.ptr, n, job.minSkip, job.weight, job.over, job.prefix[0] ?? 0);
     x.sa_replay(s, prefix.ptr, job.prefix.length);
-    for (const b of [target, nails, edges, prefix]) x.sa_free(b.ptr, b.len);
+    for (const b of [target, nails, edges, prefix, importance]) if (b) x.sa_free(b.ptr, b.len);
 
     const CHUNK = 16;
     const out = x.sa_alloc(CHUNK * 2);

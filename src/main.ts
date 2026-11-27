@@ -3,7 +3,8 @@ import { printBanner } from './banner';
 import { layoutNails, nailUsage, threadLength, type Nail } from './geometry';
 import { detectLang, num, setLang, t, translate } from './i18n';
 import { icons } from './icons';
-import { fileToDataUrl, loadImage, luminance, lumToCanvas, sharpen, toTarget, clampCrop, DEFAULT_ADJUST, DEFAULT_CROP } from './image';
+import { fileToDataUrl, loadImage, luminance, lumToCanvas, sharpen, toTarget, clampCrop, drawCrop, DEFAULT_ADJUST, DEFAULT_CROP } from './image';
+import { faceMap, type FaceMap } from './faces';
 import { Board2D } from './render/board2d';
 import type { Board3D } from './render/board3d';
 import { Cancelled, SolverClient } from './solver/client';
@@ -27,6 +28,7 @@ const store = createStore({
   view: 'thread',
   voice: false,
   speed: 4,
+  faces: true,
 });
 setLang(store.get().prefs.lang);
 
@@ -49,6 +51,39 @@ let photoLoad: Promise<HTMLImageElement> | null = null;
 let photoCanvas: HTMLCanvasElement | null = null;
 let photoKey = '';
 let targetLum: Float32Array | null = null;
+/** Face map for the current crop; resolves to null weights if none/failed. */
+let faces: Promise<FaceMap> | null = null;
+let faceState: 'idle' | 'finding' | 'done' | 'failed' = 'idle';
+let faceCount = 0;
+
+/** Detect faces in the current crop (in colour, at solver resolution). */
+function findFaces(img: HTMLImageElement, crop: ReturnType<typeof clampCrop>) {
+  const c = document.createElement('canvas');
+  c.width = c.height = RES;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, RES, RES);
+  drawCrop(g, img, crop, RES);
+  faceState = 'finding';
+  const job = faceMap(c, RES).then(
+    (m) => {
+      if (faces === job) {
+        faceState = 'done';
+        faceCount = m.faces;
+        render(store.get());
+      }
+      return m;
+    },
+    () => {
+      if (faces === job) {
+        faceState = 'failed';
+        render(store.get());
+      }
+      return { faces: 0, weights: null };
+    },
+  );
+  faces = job;
+}
 
 /** Load the project image and rebuild the grayscale versions when it changes. */
 async function refreshPhoto(p: Project) {
@@ -73,6 +108,9 @@ async function refreshPhoto(p: Project) {
     const crop = clampCrop(p.image.crop, photoImg.naturalWidth, photoImg.naturalHeight);
     photoCanvas = lumToCanvas(luminance(photoImg, crop, p.image.adjust, PHOTO_RES), PHOTO_RES);
     targetLum = luminance(photoImg, crop, p.image.adjust, RES);
+    faces = null;
+    faceState = 'idle';
+    if (store.get().prefs.faces) findFaces(photoImg, crop);
     const thumb = $<HTMLCanvasElement>('thumb');
     thumb.getContext('2d')!.drawImage(photoCanvas, 0, 0, thumb.width, thumb.height);
   }
@@ -102,6 +140,10 @@ async function runSolve() {
   const { project } = store.get();
   await refreshPhoto(project);
   if (!targetLum) return;
+  const useFaces = store.get().prefs.faces;
+  if (useFaces && !faces && photoImg && project.image) findFaces(photoImg, clampCrop(project.image.crop, photoImg.naturalWidth, photoImg.naturalHeight));
+  const importance = useFaces && faces ? (await faces).weights : null;
+  if (store.get().project !== project) return; // changed while detecting; a newer solve is scheduled
   const s = project.settings;
   const ns = getNails(s);
   const scale = RES - 1;
@@ -113,6 +155,7 @@ async function runSolve() {
     minSkip: s.minSkip,
     weight: stringWeight(s),
     over: OVER,
+    importance,
     lines: s.lines,
     prefix: Uint16Array.of(0),
   };
@@ -335,6 +378,10 @@ $('nextNum').addEventListener('click', () => goTo(store.get().project.step + 1))
 $('scrub').addEventListener('input', (e) => { stopPlaying(); goTo(Number((e.target as HTMLInputElement).value), false); });
 $('restartBtn').addEventListener('click', () => { stopPlaying(); goTo(0, false); });
 $<HTMLInputElement>('voiceToggle').addEventListener('change', (e) => store.prefs({ voice: (e.target as HTMLInputElement).checked }));
+$<HTMLInputElement>('faceToggle').addEventListener('change', (e) => {
+  const on = (e.target as HTMLInputElement).checked;
+  changeDesign(() => store.prefs({ faces: on }));
+});
 if (!canSpeak()) $('voiceToggle').closest('label')!.hidden = true;
 
 window.addEventListener('keydown', (e) => {
@@ -471,6 +518,19 @@ function render(st: State) {
   $('chooseBtn').hidden = hasImage;
   $('chooseBtn').innerHTML = `${icons.image}<span>${t('choosePhoto')}</span>`;
   $('imageName').textContent = p.image?.name || '—';
+  $('faceRow').hidden = !hasImage;
+  $<HTMLInputElement>('faceToggle').checked = prefs.faces;
+  $('faceInfo').textContent = !prefs.faces
+    ? ''
+    : faceState === 'finding'
+      ? t('facesFinding')
+      : faceState === 'failed'
+        ? t('facesFailed')
+        : faceState === 'done'
+          ? faceCount === 0
+            ? t('facesNone')
+            : t(faceCount === 1 ? 'facesFound' : 'facesFoundMany', { n: faceCount })
+          : '';
   $('empty').hidden = hasImage || p.seq.length > 1;
 
   settingFields.forEach((f) => f.sync());

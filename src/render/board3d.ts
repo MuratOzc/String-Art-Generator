@@ -10,20 +10,31 @@ export interface Board3DProps {
   upto: number;
 }
 
+
 /**
- * Orbitable 3D model of the board. Every string sits a little higher on each
- * nail than the one before it, so you can see the thread stacking up.
+ * Orbitable 3D model of the board, 1 scene unit = 1 mm at a 60 cm board.
+ * The camera can go right up to the board, like the old app: no zoom or tilt
+ * limits and a 0.1 unit near plane.
+ *
+ * Strings are drawn two ways and switched every frame by how wide one thread
+ * is on screen:
+ * - thinner than a pixel (zoomed out): 1 px lines whose opacity is the
+ *   thread's pixel width, so the picture reads like the 2D view;
+ * - wider than that (zoomed in): real tubes at the thread's diameter, so up
+ *   close you see actual threads stacking on the nails.
+ *
  * Geometry is rebuilt only when the design changes; stepping through the
- * build just changes the draw range.
+ * build just changes how many strings are drawn.
  */
 export class Board3D {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(35, 1, 1, 5000);
+  private camera = new THREE.PerspectiveCamera(45, 1, 0.1, 5000);
   private controls: OrbitControls;
   private group = new THREE.Group();
-  private strings?: THREE.LineSegments;
-  /** Thread width in scene units, for the per-frame opacity. */
+  private lines?: THREE.LineSegments;
+  private tubes?: THREE.InstancedMesh;
+  /** Thread width in scene units. */
   private threadUnits = 0.12;
   private key = '';
   private seqRef?: number[];
@@ -35,16 +46,13 @@ export class Board3D {
     this.renderer.domElement.className = 'board-canvas';
     host.append(this.renderer.domElement);
 
-    this.camera.position.set(0, 980, 500);
+    this.camera.position.set(0, 400, 600);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.controls.minDistance = 200;
-    this.controls.maxDistance = 2200;
-    this.controls.maxPolarAngle = Math.PI * 0.49;
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x888888, 2.2));
     const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-    sun.position.set(300, 700, 400);
+    sun.position.set(200, 500, 300);
     this.scene.add(sun, this.group);
 
     new ResizeObserver(() => this.resize()).observe(host);
@@ -67,7 +75,7 @@ export class Board3D {
     const loop = () => {
       if (!this.running) return;
       this.controls.update();
-      this.fitThreadOpacity();
+      this.fitThread();
       this.renderer.render(this.scene, this.camera);
       requestAnimationFrame(loop);
     };
@@ -78,19 +86,17 @@ export class Board3D {
     this.running = false;
   }
 
-  /**
-   * WebGL lines are always one device pixel wide, so a thread thinner than a
-   * pixel is shown as a fainter line: opacity = thread width in pixels, the
-   * same rule as the 2D view. Recomputed as the camera zooms.
-   */
-  private fitThreadOpacity() {
-    if (!this.strings) return;
+  /** Pick lines or tubes from the thread's on-screen width (see class doc). */
+  private fitThread() {
+    if (!this.lines || !this.tubes) return;
     const h = this.renderer.domElement.height; // device pixels
     const dist = this.camera.position.distanceTo(this.controls.target);
     const pxPerUnit = h / 2 / (Math.tan((this.camera.fov * Math.PI) / 360) * dist);
     const px = this.threadUnits * pxPerUnit;
-    const mat = this.strings.material as THREE.LineBasicMaterial;
-    mat.opacity = px >= 1 ? 0.92 : Math.max(0.03, px * 0.92);
+    const close = px >= 1.5;
+    this.tubes.visible = close;
+    this.lines.visible = !close;
+    (this.lines.material as THREE.LineBasicMaterial).opacity = Math.min(0.92, Math.max(0.03, px * 0.92));
   }
 
   update(p: Board3DProps) {
@@ -101,7 +107,9 @@ export class Board3D {
       this.seqRef = p.seq;
       this.rebuild(p);
     }
-    if (this.strings) this.strings.geometry.setDrawRange(0, Math.max(0, Math.min(p.upto, p.seq.length - 1)) * 2);
+    const n = Math.max(0, Math.min(p.upto, p.seq.length - 1));
+    if (this.lines) this.lines.geometry.setDrawRange(0, n * 2);
+    if (this.tubes) this.tubes.count = n;
   }
 
   private rebuild({ settings: s, nails, seq }: Board3DProps) {
@@ -113,7 +121,7 @@ export class Board3D {
         (Array.isArray(m.material) ? m.material : [m.material]).forEach((mat) => mat?.dispose());
       });
     }
-    this.strings = undefined;
+    this.lines = this.tubes = undefined;
 
     const SIZE = 600; // scene units across the nail ring
     const mm = SIZE / (s.boardCm * 10); // scene units per millimetre
@@ -121,6 +129,7 @@ export class Board3D {
     const rim = SIZE * 0.04;
     const thick = 18 * mm;
     const round = s.shape === 'circle';
+    const threadColor = s.darkBoard ? 0xf4f1ea : 0x16161a;
 
     const boardGeo = round
       ? new THREE.CylinderGeometry(SIZE / 2 + rim, SIZE / 2 + rim, thick, 128)
@@ -132,10 +141,32 @@ export class Board3D {
     board.position.y = -thick / 2;
     this.group.add(board);
 
-    const nailH = Math.max(10, 20 * mm);
-    const nailGeo = new THREE.CylinderGeometry(Math.max(0.8, 0.9 * mm), Math.max(0.8, 0.9 * mm), nailH, 10);
+    // Heights: each wrap on a nail sits one thread diameter above the last.
+    const base = 2 * mm;
+    const lift = s.threadMm * mm;
+    const layers = new Uint32Array(nails.length);
+    const ends = new Float32Array(Math.max(0, seq.length - 1) * 6);
+    for (let i = 1; i < seq.length; i++) {
+      const a = nails[seq[i - 1]];
+      const b = nails[seq[i]];
+      if (!a || !b) continue;
+      const ha = base + layers[seq[i - 1]]++ * lift;
+      const hb = base + layers[seq[i]]++ * lift;
+      ends.set([(a.x - 0.5) * SIZE, ha, (a.y - 0.5) * SIZE, (b.x - 0.5) * SIZE, hb, (b.y - 0.5) * SIZE], (i - 1) * 6);
+    }
+
+    // Nails tall enough for the busiest one's stack.
+    const top = base + Math.max(0, ...layers) * lift;
+    const nailH = Math.max(20 * mm, top + 3 * mm);
+    // Orbit around the middle of the thread layer, so zooming in goes into
+    // the strings instead of down to the bare board beneath them.
+    const mid = (base + top) / 2;
+    const dy = mid - this.controls.target.y;
+    this.controls.target.y += dy;
+    this.camera.position.y += dy;
+    const nailR = 0.9 * mm;
     const nailMesh = new THREE.InstancedMesh(
-      nailGeo,
+      new THREE.CylinderGeometry(nailR, nailR, nailH, 12),
       new THREE.MeshStandardMaterial({ color: 0xb8b8bc, metalness: 0.8, roughness: 0.35 }),
       nails.length,
     );
@@ -146,30 +177,42 @@ export class Board3D {
     });
     this.group.add(nailMesh);
 
-    if (seq.length > 1) {
-      const lift = Math.max(0.05, s.threadMm * mm); // each wrap sits one thread higher
-      const base = 1.5;
-      const layers = new Uint32Array(nails.length);
-      const pos = new Float32Array((seq.length - 1) * 6);
-      for (let i = 1; i < seq.length; i++) {
-        const a = nails[seq[i - 1]];
-        const b = nails[seq[i]];
-        if (!a || !b) continue;
-        const ha = Math.min(nailH - 1, base + layers[seq[i - 1]]++ * lift);
-        const hb = Math.min(nailH - 1, base + layers[seq[i]]++ * lift);
-        pos.set([(a.x - 0.5) * SIZE, ha, (a.y - 0.5) * SIZE, (b.x - 0.5) * SIZE, hb, (b.y - 0.5) * SIZE], (i - 1) * 6);
-      }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      this.strings = new THREE.LineSegments(
-        geo,
-        // Opacity is set every frame from the thread's on-screen width
-        // (fitThreadOpacity). depthWrite off so crossing strings all blend
-        // instead of hiding each other.
-        new THREE.LineBasicMaterial({ color: s.darkBoard ? 0xf4f1ea : 0x16161a, transparent: true, opacity: 0.2, depthWrite: false }),
-      );
-      this.group.add(this.strings);
+    if (seq.length < 2) return;
+    const count = seq.length - 1;
+
+    // Far: lines (depthWrite off so crossings blend instead of hiding each other).
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(ends, 3));
+    this.lines = new THREE.LineSegments(
+      geo,
+      new THREE.LineBasicMaterial({ color: threadColor, transparent: true, opacity: 0.2, depthWrite: false }),
+    );
+    this.group.add(this.lines);
+
+    // Close: one tube per string at the real thread diameter.
+    const r = this.threadUnits / 2;
+    const tubeGeo = new THREE.CylinderGeometry(r, r, 1, 6, 1, true);
+    tubeGeo.rotateX(Math.PI / 2); // length along z, so lookAt aims it
+    this.tubes = new THREE.InstancedMesh(
+      tubeGeo,
+      new THREE.MeshStandardMaterial({ color: threadColor, roughness: 0.7 }),
+      count,
+    );
+    const dummy = new THREE.Object3D();
+    const p0 = new THREE.Vector3();
+    const p1 = new THREE.Vector3();
+    for (let i = 0; i < count; i++) {
+      p0.fromArray(ends, i * 6);
+      p1.fromArray(ends, i * 6 + 3);
+      dummy.position.copy(p0).add(p1).multiplyScalar(0.5);
+      dummy.scale.set(1, 1, p0.distanceTo(p1));
+      dummy.lookAt(p1);
+      dummy.updateMatrix();
+      this.tubes.setMatrixAt(i, dummy.matrix);
     }
+    this.tubes.instanceMatrix.needsUpdate = true;
+    this.tubes.visible = false;
+    this.group.add(this.tubes);
   }
 
   dispose() {

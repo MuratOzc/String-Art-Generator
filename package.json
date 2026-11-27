@@ -1,0 +1,27 @@
+{
+  "name": "string-art",
+  "version": "2.0.0",
+  "description": "Turn a photo into a string-art nail sequence, then build it step by step.",
+  "scripts": {
+    "wasm": "node scripts/build-wasm.mjs",
+    "dev": "npm run wasm && vite",
+    "build": "npm run wasm && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run && node scripts/build-wasm.mjs test"
+  },
+  "type": "module",
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^5.3.0",
+    "@fontsource-variable/geist-mono": "^5.3.0",
+    "jspdf": "^4.2.1",
+    "three": "^0.187.0"
+  },
+  "private": true
+}

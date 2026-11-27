@@ -1,0 +1,6 @@
+node_modules/
+dist/
+solver/target/
+src/solver/solver.wasm
+*.log
+.DS_Store

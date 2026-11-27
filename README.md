@@ -1,93 +1,130 @@
 # Murtileyto’s Stringer
 
-Turn a photo into a string-art pattern, then build it nail by nail.
+Turn a photo into string art, then build it nail by nail.
 
-- **Design**: drop in a photo, crop it, pick a round or square board, and the pattern
-  re-solves live as you change nails, board size or thread thickness. Compare it to the
-  photo with the split view, or orbit it in 3D.
-- **Build**: a big "next nail" readout, the current string highlighted on a numbered
-  board, auto-advance, and optional voice that reads each nail aloud. Progress is saved,
-  so you can stop and come back.
-- **Export**: printable PDF instructions with tick boxes, a true-scale SVG nail template,
-  a PNG of the result, a project file, or a share link (pattern only, no photo).
+![The app with the Mona Lisa sample](docs/screenshot.jpg)
 
-English and Turkish, light and dark.
+You give it a photo. It works out a path for one long thread that goes around nails on
+the edge of a round or square board, so that the thread, seen from a little distance,
+looks like your photo. Then it guides you through stringing it, one nail at a time.
+
+Everything runs in your browser. Your photos never leave your computer.
+
+## What you can do
+
+**Design**
+
+- Drop in a photo, paste one, or try the built-in sample.
+- Crop it and adjust brightness and contrast.
+- Pick a round or square board, its size, the number of nails and the thread thickness.
+  The pattern updates by itself every time you change something.
+- Compare the result with the photo side by side, or turn the board around in 3D.
+- **Face detail** finds faces in the photo and puts extra care into the eyes, nose and
+  mouth. You can turn it off.
+
+**Build**
+
+- A big number shows the next nail to go to, and the board highlights the string you're
+  on, with numbers around the edge.
+- Step with the arrow keys or the buttons, or let it advance on its own.
+- It can read each nail number aloud, so your hands stay on the thread.
+- Your progress is saved, so you can stop and continue later.
+
+**Export**
+
+- Printable PDF instructions with a tick box for every string.
+- A nail template in real size, to print or use for drilling.
+- A picture of the result, a project file you can open later, or a link to share the
+  pattern (the link doesn't include your photo).
+
+The app is in English and Turkish, with light and dark themes.
+
+## Getting a good result
+
+- **One subject that fills the circle works best.** Crop close: a face that fills most of
+  the board comes out far clearer than a face in a wide shot.
+- **Clear light and dark areas help.** Flat logos and drawings with big solid areas don't
+  work well, because the thread can't make solid black or keep thin white lines clean.
+- **The defaults are tuned for detail:** 400 nails, 0.12 mm thread and up to 8,000 strings
+  on a 60 cm board. Fewer nails or thicker thread lose detail quickly.
+- **Building takes time.** The app tells you how many strings and how much thread a
+  pattern needs. A detailed portrait is several thousand strings and a few kilometres of
+  thread. A bigger board gives you more room between nails.
 
 ## How it works
 
-The solver is a small Rust crate (`solver/`) compiled to WebAssembly and run in a Web
-Worker, so the page never freezes. It is greedy: from the current nail, it tries every
-nail it may reach and picks the string that most reduces the squared difference between
-the photo and the thread drawn so far. It stops early when no remaining string would
-improve the picture.
+It picks one string at a time. From the nail the thread is on, it looks at every nail it
+could go to next and picks the one whose string makes the picture most like the photo.
+Then it does the same from that nail, again and again, until no string would make the
+picture any closer to the photo.
 
-- Strings are rasterised with anti-aliasing, and each covers a share of a pixel equal
-  to the thread's real width over the pixel's, so thickness and board size behave
-  physically.
-- Thread is opaque: overlapping strings approach black instead of adding up past it.
-- Being too dark counts less than being too light (0.3×), so strings can cross light
-  areas a little on their way to building up dark ones.
-- The photo is sharpened before solving (unsharp mask, 2 mm), since strings can only
-  draw the edges the target has.
-- Every candidate is ranked by a fast estimate (one read per pixel) and the best eight
-  are scored exactly.
+A few things make the result look like real thread:
 
-Defaults are 400 nails, 0.12 mm thread and up to 8,000 strings on a 60 cm board. That
-was the clearest setup across a test set of portraits, objects, landscapes and artwork;
-fewer nails or thicker thread lose detail quickly. Pictures work best with one subject
-filling most of the circle; flat graphics and small faces in wide shots don't.
+- Each string darkens only as much as a thread of that thickness really would on a board
+  of that size.
+- Where strings cross, the area gets darker, but never darker than solid black.
+- A string may cross a light area a little if it helps build up a dark area elsewhere.
+- The photo is sharpened a little first, because thread can only show edges the photo has.
 
-The UI is plain TypeScript (no framework) built with Vite. three.js and jsPDF are
-loaded only when you open the 3D view or export a PDF.
+The part that picks strings is written in Rust and runs in the background, so the page
+stays responsive while it works. A portrait usually takes 5 to 20 seconds, depending on
+the photo and the computer.
 
-## Develop
+## Run it yourself
 
-Needs Node 20+ and Rust with the WebAssembly target:
+You need [Node.js](https://nodejs.org) (version 20 or newer) and
+[Rust](https://rustup.rs). Then add Rust's WebAssembly support once:
 
 ```sh
 rustup target add wasm32-unknown-unknown
-npm install
-npm run dev        # builds the solver, then starts Vite
-npm test           # TypeScript tests (vitest) + Rust tests
-npm run build      # type-check and build a static site into dist/
 ```
 
-`dist/` is a static site that can be hosted anywhere; it uses relative paths, so a
-sub-folder (e.g. GitHub Pages) works.
+In this folder:
 
-`/?sample` opens the app with the public-domain sample image loaded.
-
-## Layout
-
-```
-solver/            Rust solver (cdylib, no dependencies, tiny C ABI)
-src/solver/        worker that hosts the wasm + client that runs one solve at a time
-src/render/        2D board (canvas) and lazy 3D board (three.js)
-src/ui/            slider fields and the crop & adjust dialog
-src/export/        PDF / SVG / PNG export, project files and share links
-src/geometry.ts    nail layout and measurements
-src/image.ts       crop, brightness/contrast, solver target
-src/store.ts       app state + autosave
-src/main.ts        wiring
+```sh
+npm install      # once
+npm run dev      # start the app, then open the address it prints
 ```
 
-Project files and `#project=` share links from the old version still open.
+Other commands:
+
+```sh
+npm test         # run the tests
+npm run build    # make a ready-to-host website in dist/
+```
+
+The `dist/` folder works on any static web host, including GitHub Pages.
+Add `?sample` to the address to open the app with the sample photo loaded.
+
+## What's where
+
+| Folder or file | What it is |
+|---|---|
+| `solver/` | The Rust code that picks the strings |
+| `src/main.ts` | Connects everything in the app |
+| `src/render/` | Drawing the board in 2D and 3D |
+| `src/export/` | PDF, template, picture, project files and share links |
+| `src/faces.ts` | Face detail |
+| `src/image.ts` | Cropping, brightness, contrast and sharpening |
+| `src/i18n.ts` | English and Turkish text |
+
+Project files and share links from the old version of the app still open.
 
 ## License
 
-© 2026 Murtileyto. Licensed under
-[Creative Commons Attribution-NonCommercial-ShareAlike 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)
-(CC BY-NC-SA 4.0); the full text is in [LICENSE](LICENSE).
+© 2026 Murtileyto. This project is licensed under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The full text is
+in [LICENSE](LICENSE).
 
-In short, you may use, copy and change this project for free, as long as you:
+That means you can use, copy and change it for free, as long as you:
 
-- **give credit** to Murtileyto and link to the license,
-- **don't use it commercially**: no selling it, no paid products or services built on it,
-- **share alike**: anything you make from it must be released under this same license,
-  so it can't be turned into a closed-source product.
+- **give credit** to Murtileyto,
+- **don't make money with it**: don't sell it, and don't build paid products or services
+  on it,
+- **keep it open**: anything you make from it must use this same license.
 
-For any other use, ask the author for permission.
+For anything else, ask me first.
 
-Third-party parts keep their own licenses: three.js (MIT), jsPDF (MIT),
-MediaPipe Tasks Vision (Apache 2.0; the face model is downloaded from Google at runtime),
-Geist fonts (SIL Open Font License 1.1), and the Mona Lisa sample image (public domain).
+The libraries it uses have their own licenses: three.js (MIT), jsPDF (MIT), MediaPipe
+(Apache 2.0, used for face detail), the Geist fonts (SIL Open Font License 1.1). The Mona
+Lisa sample is in the public domain.

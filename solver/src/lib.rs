@@ -13,6 +13,9 @@
 
 pub struct Solver {
     res: usize,
+    /// Row length of `residual`: one spare column (and one spare row) so the
+    /// anti-aliasing neighbour of an edge pixel is always a valid index.
+    stride: usize,
     residual: Vec<f32>,
     nails: Vec<(f32, f32)>,
     /// Bitmask of the board edges each nail sits on (square boards).
@@ -22,6 +25,7 @@ pub struct Solver {
     min_skip: usize,
     weight: f32,
     used: Vec<u64>,
+    w2_cache: Vec<std::cell::Cell<f32>>,
     current: usize,
 }
 
@@ -38,14 +42,21 @@ impl Solver {
         assert_eq!(target.len(), res * res, "target must be res*res");
         assert_eq!(nails.len(), edges.len(), "one edge mask per nail");
         let n = nails.len();
+        let stride = res + 1;
+        let mut residual = vec![0.0f32; stride * (res + 1) + 1];
+        for y in 0..res {
+            residual[y * stride..y * stride + res].copy_from_slice(&target[y * res..(y + 1) * res]);
+        }
         Solver {
             res,
-            residual: target.to_vec(),
+            stride,
+            residual,
             nails: nails.to_vec(),
             edges: edges.to_vec(),
             min_skip,
             weight,
             used: vec![0; (n * n + 63) / 64],
+            w2_cache: vec![std::cell::Cell::new(-1.0); n * n],
             current: start.min(n.saturating_sub(1)),
         }
     }
@@ -74,37 +85,38 @@ impl Solver {
     }
 
     /// Visit every pixel the segment a→b covers, with its coverage weight.
-    #[inline]
+    ///
+    /// Walks one pixel at a time along the major axis; each sample is split
+    /// between the two pixels straddling it on the minor axis. Nails lie
+    /// inside the grid, so the walk never leaves it; the minor-axis neighbour
+    /// can step one past the last row/column, which `stride`/padding absorbs.
+    #[inline(always)]
     fn trace(&self, a: usize, b: usize, mut visit: impl FnMut(usize, f32)) {
         let (x0, y0) = self.nails[a];
         let (x1, y1) = self.nails[b];
         let (dx, dy) = (x1 - x0, y1 - y0);
-        let steep = dy.abs() > dx.abs();
-        // Walk one pixel at a time along the major axis.
-        let (len, mut p, mut q, dp, dq) = if steep {
-            (dy.abs(), y0, x0, dy.signum(), dx / dy.abs())
+        let stride = self.stride;
+        // Major axis step (in index space) and minor axis step.
+        let (p0, p1, q0, dp_idx, minor_idx, dq) = if dy.abs() > dx.abs() {
+            (y0, y1, x0, if dy > 0.0 { stride as isize } else { -(stride as isize) }, 1usize, dx / dy.abs())
         } else {
-            (dx.abs(), x0, y0, dx.signum(), dy / dx.abs())
+            (x0, x1, y0, if dx > 0.0 { 1 } else { -1 }, stride, dy / dx.abs())
         };
-        let steps = len.ceil() as usize;
-        let max = (self.res - 1) as f32;
+        let steep = minor_idx == 1;
+        let pi = (p0 + 0.5) as usize; // round (p0 >= 0)
+        let steps = pi.abs_diff((p1 + 0.5) as usize);
+        let mut q = q0;
+        // Index of (major = pi, minor = 0).
+        let mut base = (if steep { pi * stride } else { pi }) as isize;
         for _ in 0..=steps {
-            let pi = p.round().clamp(0.0, max) as usize;
-            let qf = q.clamp(0.0, max);
-            let q0 = qf.floor();
-            let f = qf - q0;
-            let q0 = q0 as usize;
-            let q1 = (q0 + 1).min(self.res - 1);
-            let (i0, i1) = if steep {
-                (pi * self.res + q0, pi * self.res + q1)
-            } else {
-                (q0 * self.res + pi, q1 * self.res + pi)
-            };
+            // Rounding the major axis can nudge q a hair outside [0, res-1].
+            let qc = q.max(0.0);
+            let qi = qc as usize; // floor
+            let f = qc - qi as f32;
+            let i0 = base as usize + qi * minor_idx;
             visit(i0, 1.0 - f);
-            if f > 0.0 {
-                visit(i1, f);
-            }
-            p += dp;
+            visit(i0 + minor_idx, f);
+            base += dp_idx;
             q += dq;
         }
     }
@@ -116,14 +128,25 @@ impl Solver {
     /// keeps long strings from cutting through light areas just because the
     /// rest of their length is dark.
     pub fn score(&self, a: usize, b: usize) -> f32 {
+        // gain = Σ d(2r − d) with d = k·w  =  2k·Σ w·r − k²·Σ w².
+        // Σ w² depends only on the line, so it is cached per nail pair.
         let r = &self.residual;
+        let mut wr = 0.0f32;
+        self.trace(a, b, |i, w| wr += w * r[i]);
         let k = self.weight;
-        let mut gain = 0.0f32;
-        self.trace(a, b, |i, w| {
-            let d = k * w;
-            gain += d * (2.0 * r[i] - d);
-        });
-        gain
+        2.0 * k * wr - k * k * self.w2(a, b)
+    }
+
+    fn w2(&self, a: usize, b: usize) -> f32 {
+        let bit = self.pair_bit(a, b);
+        let cached = self.w2_cache[bit].get();
+        if cached >= 0.0 {
+            return cached;
+        }
+        let mut sum = 0.0f32;
+        self.trace(a, b, |_, w| sum += w * w);
+        self.w2_cache[bit].set(sum);
+        sum
     }
 
     /// Lay a string a→b: subtract it from the residual and remember the pair.
@@ -173,9 +196,6 @@ impl Solver {
         self.current
     }
 
-    pub fn residual(&self) -> &[f32] {
-        &self.residual
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -311,6 +331,36 @@ mod tests {
             let d = w[0].abs_diff(w[1]);
             assert!(d.min(24 - d) >= 3);
             assert!(seen.insert((w[0].min(w[1]), w[0].max(w[1]))), "pair repeated");
+        }
+    }
+
+    #[test]
+    fn edge_and_corner_nails_stay_in_bounds() {
+        // Square frame with nails exactly on the edges and corners, every
+        // pair traced and laid: any out-of-range index would panic.
+        let res = 50;
+        let m = (res - 1) as f32;
+        let mut nails = Vec::new();
+        let mut edges = Vec::new();
+        for i in 0..40 {
+            let t = i as f32 / 10.0;
+            let (side, f) = (t as usize, t.fract());
+            nails.push(match side {
+                0 => (f * m, 0.0),
+                1 => (m, f * m),
+                2 => (m - f * m, m),
+                _ => (0.0, m - f * m),
+            });
+            edges.push(0u8); // allow same-edge pairs too, to hit flat lines
+        }
+        let mut s = Solver::new(res, &vec![1.0; res * res], &nails, &edges, 1, 0.01, 0);
+        for a in 0..40 {
+            for b in 0..40 {
+                if a != b {
+                    s.score(a, b);
+                    s.lay(a, b);
+                }
+            }
         }
     }
 

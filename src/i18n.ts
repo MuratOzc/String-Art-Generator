@@ -88,7 +88,7 @@ const en = {
   copyLink: 'Copy share link',
   linkCopied: 'Link copied',
   linkTooLong: 'This project is too big for a link. Save a project file instead.',
-  badFile: 'That file isn’t a String Art project.',
+  badFile: 'That file isn’t a Murtileyto’s Stringer project.',
   badImage: 'Couldn’t read that image.',
   nothingYet: 'Generate a design first.',
 
@@ -201,7 +201,7 @@ const tr: Dict = {
   copyLink: 'Paylaşım bağlantısını kopyala',
   linkCopied: 'Bağlantı kopyalandı',
   linkTooLong: 'Bu proje bağlantı için çok büyük. Bunun yerine proje dosyasını kaydedin.',
-  badFile: 'Bu dosya bir String Art projesi değil.',
+  badFile: 'Bu dosya bir Murtileyto’s Stringer projesi değil.',
   badImage: 'Bu görsel okunamadı.',
   nothingYet: 'Önce bir tasarım oluşturun.',
 

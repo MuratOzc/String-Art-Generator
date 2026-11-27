@@ -1,4 +1,4 @@
-# String Art
+# Murtileyto’s Stringer
 
 Turn a photo into a string-art pattern, then build it nail by nail.
 

@@ -71,7 +71,7 @@ export async function exportPdf(p: Project) {
 
   // Cover: picture + settings + how-to.
   doc.setFont('helvetica', 'bold').setFontSize(20).text(pdfText(t('pdfTitle')), M, 24);
-  doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(120).text(new Date().toLocaleDateString(), M, 30);
+  doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(120).text(`Murtileyto's Stringer · ${new Date().toLocaleDateString()}`, M, 30);
   const pic = snapshot(p, 1400).toDataURL('image/jpeg', 0.88);
   doc.addImage(pic, 'JPEG', M, 38, 100, 100);
   const rows: [string, string][] = [

@@ -53,5 +53,5 @@ const portrait = [
 
 export function printBanner() {
   console.log('%c' + portrait.join('\n'), 'font-family: monospace; color: #8a8a8f;');
-  console.log('%cString Art%c by Murtileyto', 'font: 600 18px system-ui; color: #18181a;', 'font: 14px system-ui; color: #86868b;');
+  console.log('%cMurtileyto’s Stringer', 'font: 600 18px system-ui; color: #18181a;');
 }

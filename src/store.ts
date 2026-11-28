@@ -21,28 +21,36 @@ export interface Settings {
   over: number;
   /** Sharpening amount applied to the photo before solving. */
   sharpen: number;
+  /** How much darker the solver may make the picture: each string counts as 1/density of its real darkness. */
+  density: number;
+  /** Contrast stretch: % of board pixels clipped to black and to white (0 = off). */
+  levels: number;
+  /** Photo gamma before solving (> 1 darkens mid-tones). */
+  gamma: number;
 }
 
-export interface Style {
+export type StyleParams = Pick<Settings, 'grid' | 'over' | 'sharpen' | 'density' | 'levels' | 'gamma'>;
+
+export interface Style extends StyleParams {
   id: string;
-  grid: number;
-  over: number;
-  sharpen: number;
 }
+
+const PLAIN: StyleParams = { grid: 300, over: 0.3, sharpen: 1.2, density: 1, levels: 0, gamma: 1 };
 
 /** Solver styles offered by "Try variations"; the first is the default. */
 export const STYLES: Style[] = [
-  { id: 'balanced', grid: 300, over: 0.3, sharpen: 1.2 },
-  { id: 'detailed', grid: 600, over: 0.6, sharpen: 1.2 },
-  { id: 'contrast', grid: 600, over: 1, sharpen: 1.2 },
-  { id: 'dense', grid: 600, over: 0.3, sharpen: 1.2 },
-  { id: 'bold', grid: 300, over: 1, sharpen: 1.2 },
-  { id: 'smooth', grid: 300, over: 0.6, sharpen: 1.2 },
-  { id: 'coarse', grid: 200, over: 1, sharpen: 1.2 },
-  { id: 'soft', grid: 300, over: 0.3, sharpen: 0 },
+  { id: 'balanced', ...PLAIN },
+  { id: 'detailed', ...PLAIN, grid: 600, over: 0.6 },
+  { id: 'contrast', ...PLAIN, grid: 600, over: 1, levels: 2 },
+  { id: 'dense', ...PLAIN, density: 2.5 },
+  { id: 'light', ...PLAIN, over: 1, gamma: 0.7 },
+  { id: 'shadows', ...PLAIN, gamma: 1.6 },
+  { id: 'edges', ...PLAIN, grid: 600, over: 0.6, sharpen: 3 },
+  { id: 'soft', ...PLAIN, grid: 200, sharpen: 0 },
 ];
 
-export const styleOf = (s: Settings) => STYLES.find((t) => t.grid === s.grid && t.over === s.over && t.sharpen === s.sharpen);
+const STYLE_KEYS = ['grid', 'over', 'sharpen', 'density', 'levels', 'gamma'] as const;
+export const styleOf = (s: Settings) => STYLES.find((t) => STYLE_KEYS.every((k) => t[k] === s[k]));
 
 export interface ImageState {
   src: string;
@@ -107,9 +115,7 @@ export const DEFAULT_SETTINGS: Settings = {
   boardCm: 60,
   darkBoard: false,
   startDeg: -90,
-  grid: STYLES[0].grid,
-  over: STYLES[0].over,
-  sharpen: STYLES[0].sharpen,
+  ...PLAIN,
 };
 
 export const LIMITS = {
@@ -137,10 +143,10 @@ export function createStore(initialPrefs: Prefs) {
   // Projects from an older model keep their photo and board, take the
   // current thread defaults and are re-solved.
   if (saved.project && saved.project.model !== MODEL) {
-    const { nails, lines, minSkip, threadMm, grid, over, sharpen } = DEFAULT_SETTINGS;
+    const { nails, lines, minSkip, threadMm } = DEFAULT_SETTINGS;
     saved.project = {
       ...saved.project,
-      settings: { ...saved.project.settings, nails, lines, minSkip, threadMm, grid, over, sharpen },
+      settings: { ...saved.project.settings, nails, lines, minSkip, threadMm, ...PLAIN },
       seq: [],
       step: 0,
       model: MODEL,

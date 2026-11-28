@@ -151,6 +151,20 @@ export function sharpen(lum: Float32Array, size: number, amount: number, radius:
   return out;
 }
 
+/** Stretch tones so `pct`% of board pixels clip at each end. */
+export function stretch(lum: Float32Array, size: number, shape: Shape, pct: number): Float32Array {
+  if (pct <= 0) return lum;
+  const c = (size - 1) / 2;
+  const vals: number[] = [];
+  for (let y = 0; y < size; y += 2)
+    for (let x = 0; x < size; x += 2) if (shape !== 'circle' || (x - c) ** 2 + (y - c) ** 2 <= c * c) vals.push(lum[y * size + x]);
+  vals.sort((a, b) => a - b);
+  const lo = vals[Math.floor((vals.length - 1) * pct / 100)];
+  const hi = vals[Math.ceil((vals.length - 1) * (1 - pct / 100))];
+  if (hi <= lo) return lum;
+  return lum.map((v) => Math.min(1, Math.max(0, (v - lo) / (hi - lo))));
+}
+
 /** Average k×k blocks of a size×size grid (size must be a multiple of k). */
 export function downsample(src: Float32Array, size: number, k: number): Float32Array {
   if (k === 1) return src;

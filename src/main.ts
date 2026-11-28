@@ -3,12 +3,12 @@ import { printBanner } from './banner';
 import { layoutNails, nailUsage, threadLength, type Nail } from './geometry';
 import { detectLang, num, setLang, t, translate, type Key } from './i18n';
 import { icons } from './icons';
-import { fileToDataUrl, loadImage, luminance, lumToCanvas, sharpen, toTarget, clampCrop, downsample, drawCrop, DEFAULT_ADJUST, DEFAULT_CROP } from './image';
+import { fileToDataUrl, loadImage, luminance, lumToCanvas, sharpen, stretch, toTarget, clampCrop, downsample, drawCrop, DEFAULT_ADJUST, DEFAULT_CROP } from './image';
 import { faceMap, type FaceMap } from './faces';
 import { Board2D } from './render/board2d';
 import type { Board3D } from './render/board3d';
 import { Cancelled, SolverClient } from './solver/client';
-import { createStore, LIMITS, MODEL, STYLES, styleOf, type Project, type Settings, type State, type Style, type View } from './store';
+import { createStore, LIMITS, MODEL, STYLES, styleOf, type Project, type Settings, type State, type StyleParams, type View } from './store';
 import { Field } from './ui/field';
 import { openCropper } from './ui/cropper';
 import { canSpeak, speak } from './voice';
@@ -126,11 +126,12 @@ let progressFrame = 0;
 const SHARPEN_MM = 2;
 
 /** A solve job for the given board settings, in the given style. */
-function buildJob(s: Settings, style: Pick<Style, 'grid' | 'over' | 'sharpen'>, lum: Float32Array, importance: Float32Array | null) {
+function buildJob(s: Settings, style: StyleParams, lum: Float32Array, importance: Float32Array | null) {
   const grid = RES % style.grid === 0 ? style.grid : RES;
   const k = RES / grid;
   const mmPerPx = (s.boardCm * 10) / grid;
-  let photo = downsample(lum, RES, k);
+  let photo = stretch(downsample(lum, RES, k), grid, s.shape, style.levels);
+  if (style.gamma !== 1) photo = photo.map((v) => Math.pow(v, style.gamma));
   if (style.sharpen > 0) photo = sharpen(photo, grid, style.sharpen, SHARPEN_MM / mmPerPx);
   const ns = getNails(s);
   const scale = grid - 1;
@@ -141,7 +142,7 @@ function buildJob(s: Settings, style: Pick<Style, 'grid' | 'over' | 'sharpen'>, 
     edges: Uint8Array.from(ns.map((n) => n.edges)),
     minSkip: s.minSkip,
     // Share of a grid pixel one string covers: thread width ÷ pixel width.
-    weight: Math.min(1, s.threadMm / mmPerPx),
+    weight: Math.min(1, s.threadMm / mmPerPx / style.density),
     over: style.over,
     importance: importance ? downsample(importance, RES, k) : null,
     lines: s.lines,
@@ -509,9 +510,9 @@ async function openVariations() {
       dialog.close();
       if (!(await confirmReset())) return;
       stopPlaying();
-      const { grid: g, over, sharpen: sh } = card.style;
+      const { id: _id, ...params } = card.style;
       store.set((st) => ({
-        project: { ...st.project, settings: { ...st.project.settings, grid: g, over, sharpen: sh }, seq, step: 0, model: MODEL },
+        project: { ...st.project, settings: { ...st.project.settings, ...params }, seq, step: 0, model: MODEL },
         solve: { running: false, ms: result.ms, exhausted: result.exhausted, error: null },
       }));
     });

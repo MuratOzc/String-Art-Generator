@@ -11,8 +11,7 @@ export interface Nail {
 /**
  * Nail layout. Nail 0 sits at the top (12 o'clock) of a round board, or the
  * top-left corner of a square one, and numbering runs clockwise. `startDeg`
- * exists only so projects from the old app (which started at 3 o'clock) still
- * line up.
+ * is for version 1 projects, which started at 3 o'clock.
  */
 export function layoutNails(shape: Shape, count: number, startDeg = -90): Nail[] {
   const nails: Nail[] = [];

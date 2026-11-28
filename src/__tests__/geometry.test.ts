@@ -23,7 +23,7 @@ describe('layoutNails', () => {
     }
   });
 
-  it('can reproduce the old app’s 3 o’clock start', () => {
+  it('can reproduce the version 1 3 o’clock start', () => {
     const n = layoutNails('circle', 4, 0);
     expect(n[0].x).toBeCloseTo(1);
     expect(n[0].y).toBeCloseTo(0.5);

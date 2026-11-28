@@ -13,14 +13,8 @@ export interface Board3DProps {
 
 /**
  * Orbitable 3D model of the board, 1 scene unit = 1 mm at a 60 cm board.
- * Built the way the old app did it, because its previews matched real
- * builds: every string is a real tube at the thread's diameter, 70% opaque,
- * at every zoom level (the GPU's anti-aliasing blends threads thinner than a
- * pixel), and the camera can go right up to the board (no zoom or tilt
- * limits, 0.1 unit near plane).
- *
- * Geometry is rebuilt only when the design changes; stepping through the
- * build just changes how many strings are drawn.
+ * Each string is a tube at the thread's diameter. Geometry is rebuilt only
+ * when the design changes; stepping through the build changes the count.
  */
 export class Board3D {
   private renderer: THREE.WebGLRenderer;
@@ -135,8 +129,7 @@ export class Board3D {
     // Nails tall enough for the busiest one's stack.
     const top = base + Math.max(0, ...layers) * lift;
     const nailH = Math.max(20 * mm, top + 3 * mm);
-    // Orbit around the middle of the thread layer, so zooming in goes into
-    // the strings instead of down to the bare board beneath them.
+    // Orbit around the middle of the thread layer, so zooming goes into it.
     const mid = (base + top) / 2;
     const dy = mid - this.controls.target.y;
     this.controls.target.y += dy;
@@ -157,7 +150,7 @@ export class Board3D {
     if (seq.length < 2) return;
     const count = seq.length - 1;
 
-    // One tube per string at the real thread diameter, like the old app.
+    // One tube per string.
     const r = (s.threadMm * mm) / 2;
     const tubeGeo = new THREE.CylinderGeometry(r, r, 1, 5);
     tubeGeo.rotateX(Math.PI / 2); // length along z, so lookAt aims it

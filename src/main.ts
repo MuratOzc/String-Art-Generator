@@ -125,10 +125,10 @@ let progressFrame = 0;
 /** Share of a grid pixel one string covers: thread width ÷ pixel width. */
 const stringWeight = (s: Settings) => Math.min(1, s.threadMm / ((s.boardCm * 10) / RES));
 
-/** Weight of the error where thread is darker than the photo: < 1 lets strings cross light areas a little. */
+/** Error weight where the thread is darker than the photo. */
 const OVER = 0.3;
 
-/** Sharpening before solving: strings can only draw the edges the target has. */
+/** Sharpening applied to the photo before solving. */
 const SHARPEN = { amount: 1.2, radiusMm: 2 };
 
 function scheduleSolve(delay = 180) {
@@ -286,8 +286,7 @@ const settingFields = [...document.querySelectorAll<HTMLElement>('#designPanel .
     get: () => store.get().project.settings[key],
     set: (v) => {
       if (v === store.get().project.settings[key]) return;
-      // Thickness and size only change how heavy each string is, but that
-      // still changes which strings win, so every setting re-solves.
+      // Every setting changes which strings win, so all of them re-solve.
       changeDesign(() => store.settings({ [key]: v }));
     },
   });

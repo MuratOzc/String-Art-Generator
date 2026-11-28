@@ -140,11 +140,7 @@ export function blur(src: Float32Array, size: number, r: number): Float32Array {
   return a;
 }
 
-/**
- * Unsharp mask: push each pixel away from its blurred surroundings. Strings
- * can only draw edges the target has, so crisper edges come through as
- * crisper detail. Radius in pixels.
- */
+/** Unsharp mask with the given radius in pixels. */
 export function sharpen(lum: Float32Array, size: number, amount: number, radius: number): Float32Array {
   const soft = blur(lum, size, radius);
   const out = new Float32Array(lum.length);

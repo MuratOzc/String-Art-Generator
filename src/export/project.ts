@@ -25,8 +25,8 @@ function cleanSeq(seq: unknown, nails: number): number[] {
 }
 
 /**
- * Read a project file: the current format, or a file / share link from the
- * old app (which numbered nails from 3 o'clock and called strings "steps").
+ * Read a project file or share link: the current format, or version 1
+ * (nails numbered from 3 o'clock, strings called "steps").
  */
 export function fromData(data: unknown): Project {
   if (!data || typeof data !== 'object') throw new Error('not a project');
@@ -43,13 +43,13 @@ export function fromData(data: unknown): Project {
     };
   }
 
-  // Old app: exported JSON has `settings` + `sequence`; share links had flat keys.
+  // Version 1: files have `settings` + `sequence`; share links had flat keys.
   const legacy = d.settings ?? d;
   const rawSeq = d.sequence ?? d.seq;
   if (!Array.isArray(rawSeq) && legacy.nails === undefined) throw new Error('not a project');
   const shape = legacy.shape === 'square' ? 'square' : 'circle';
   let nails = num(legacy.nails, 200);
-  // The old square layout dropped the remainder of nails / 4.
+  // Version 1 square boards dropped the remainder of nails / 4.
   if (shape === 'square') nails = Math.floor(nails / 4) * 4;
   const settings: Settings = {
     ...DEFAULT_SETTINGS,
@@ -104,7 +104,7 @@ export async function fromShareHash(hash: string): Promise<Project | null> {
     return fromData(JSON.parse(new TextDecoder().decode(json)));
   }
   if (hash.startsWith('#project=')) {
-    // Old app: base64 of UTF-8 JSON.
+    // Version 1: base64 of UTF-8 JSON.
     const bytes = Uint8Array.from(atob(decodeURIComponent(hash.slice(9))), (c) => c.charCodeAt(0));
     return fromData(JSON.parse(new TextDecoder().decode(bytes)));
   }

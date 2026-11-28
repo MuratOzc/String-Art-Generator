@@ -20,7 +20,7 @@ describe('project files', () => {
     expect(fromData(bad).seq).toEqual([]);
   });
 
-  it('imports an old-app JSON export', () => {
+  it('imports a version 1 project file', () => {
     const old = {
       app: 'String Art Pro',
       settings: { shape: 'circle', nails: 180, steps: 1500, minDist: 25, thickness: 0.3, canvasSize: 40, stackingDepth: 0.5 },
@@ -33,7 +33,7 @@ describe('project files', () => {
     expect(p.image?.src).toBe(old.rawImageUrl);
   });
 
-  it('rounds old square boards down to the nails they really had', () => {
+  it('rounds version 1 square boards down to their real nail count', () => {
     expect(fromData({ settings: { shape: 'square', nails: 203 }, sequence: [] }).settings.nails).toBe(200);
   });
 
@@ -54,7 +54,7 @@ describe('share links', () => {
     expect(back?.step).toBe(0);
   });
 
-  it('still opens links made by the old app', async () => {
+  it('opens version 1 share links', async () => {
     const json = JSON.stringify({ v: 1, nails: 200, steps: 2000, dist: 20, size: 60, thickness: 0.5, shape: 'circle', seq: [0, 100] });
     const back = await fromShareHash('#project=' + btoa(json));
     expect(back?.seq).toEqual([0, 100]);

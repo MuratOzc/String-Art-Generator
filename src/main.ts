@@ -636,6 +636,7 @@ function render(st: State) {
   $('themeBtn').title = t(prefs.theme === 'dark' ? 'themeLight' : 'themeDark');
 
   app.dataset.mode = mode;
+  app.dataset.board = s.darkBoard ? 'dark' : 'light';
   setSelected('.mode-switch button', (b) => b.dataset.mode === mode);
   setSelected('#views button', (b) => b.dataset.view === prefs.view);
   setSelected('#shapeSeg button', (b) => b.dataset.shape === s.shape);

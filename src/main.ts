@@ -1,14 +1,14 @@
 import './styles.css';
 import { printBanner } from './banner';
 import { layoutNails, nailUsage, threadLength, type Nail } from './geometry';
-import { detectLang, num, setLang, t, translate } from './i18n';
+import { detectLang, num, setLang, t, translate, type Key } from './i18n';
 import { icons } from './icons';
-import { fileToDataUrl, loadImage, luminance, lumToCanvas, sharpen, toTarget, clampCrop, drawCrop, DEFAULT_ADJUST, DEFAULT_CROP } from './image';
+import { fileToDataUrl, loadImage, luminance, lumToCanvas, sharpen, toTarget, clampCrop, downsample, drawCrop, DEFAULT_ADJUST, DEFAULT_CROP } from './image';
 import { faceMap, type FaceMap } from './faces';
 import { Board2D } from './render/board2d';
 import type { Board3D } from './render/board3d';
 import { Cancelled, SolverClient } from './solver/client';
-import { createStore, LIMITS, MODEL, type Project, type Settings, type State, type View } from './store';
+import { createStore, LIMITS, MODEL, STYLES, styleOf, type Project, type Settings, type State, type Style, type View } from './store';
 import { Field } from './ui/field';
 import { openCropper } from './ui/cropper';
 import { canSpeak, speak } from './voice';
@@ -18,7 +18,7 @@ import { fromData, fromShareHash, MAX_LINK, toFile, toShareHash } from './export
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const app = $('app');
 
-/** Solver grid size. 600 px over a 60 cm board = 1 mm per pixel. */
+/** Size of the photo and face grids; solver grids divide it evenly. */
 const RES = 600;
 const PHOTO_RES = 640;
 
@@ -122,14 +122,32 @@ const solver = new SolverClient();
 let solveTimer = 0;
 let progressFrame = 0;
 
-/** Share of a grid pixel one string covers: thread width ÷ pixel width. */
-const stringWeight = (s: Settings) => Math.min(1, s.threadMm / ((s.boardCm * 10) / RES));
+/** Sharpening radius in mm. */
+const SHARPEN_MM = 2;
 
-/** Error weight where the thread is darker than the photo. */
-const OVER = 0.3;
-
-/** Sharpening applied to the photo before solving. */
-const SHARPEN = { amount: 1.2, radiusMm: 2 };
+/** A solve job for the given board settings, in the given style. */
+function buildJob(s: Settings, style: Pick<Style, 'grid' | 'over' | 'sharpen'>, lum: Float32Array, importance: Float32Array | null) {
+  const grid = RES % style.grid === 0 ? style.grid : RES;
+  const k = RES / grid;
+  const mmPerPx = (s.boardCm * 10) / grid;
+  let photo = downsample(lum, RES, k);
+  if (style.sharpen > 0) photo = sharpen(photo, grid, style.sharpen, SHARPEN_MM / mmPerPx);
+  const ns = getNails(s);
+  const scale = grid - 1;
+  return {
+    res: grid,
+    target: toTarget(photo, grid, s.shape, s.darkBoard),
+    nails: Float32Array.from(ns.flatMap((n) => [n.x * scale, n.y * scale])),
+    edges: Uint8Array.from(ns.map((n) => n.edges)),
+    minSkip: s.minSkip,
+    // Share of a grid pixel one string covers: thread width ÷ pixel width.
+    weight: Math.min(1, s.threadMm / mmPerPx),
+    over: style.over,
+    importance: importance ? downsample(importance, RES, k) : null,
+    lines: s.lines,
+    prefix: Uint16Array.of(0),
+  };
+}
 
 function scheduleSolve(delay = 180) {
   clearTimeout(solveTimer);
@@ -144,21 +162,7 @@ async function runSolve() {
   if (useFaces && !faces && photoImg && project.image) findFaces(photoImg, clampCrop(project.image.crop, photoImg.naturalWidth, photoImg.naturalHeight));
   const importance = useFaces && faces ? (await faces).weights : null;
   if (store.get().project !== project) return; // changed while detecting; a newer solve is scheduled
-  const s = project.settings;
-  const ns = getNails(s);
-  const scale = RES - 1;
-  const job = {
-    res: RES,
-    target: toTarget(sharpen(targetLum, RES, SHARPEN.amount, SHARPEN.radiusMm / ((s.boardCm * 10) / RES)), RES, s.shape, s.darkBoard),
-    nails: Float32Array.from(ns.flatMap((n) => [n.x * scale, n.y * scale])),
-    edges: Uint8Array.from(ns.map((n) => n.edges)),
-    minSkip: s.minSkip,
-    weight: stringWeight(s),
-    over: OVER,
-    importance,
-    lines: s.lines,
-    prefix: Uint16Array.of(0),
-  };
+  const job = buildJob(project.settings, project.settings, targetLum, importance);
   store.set({ solve: { running: true, ms: 0, exhausted: false, error: null } });
   try {
     const result = await solver.run(job, (seq) => {
@@ -453,6 +457,68 @@ async function loadProject(p: Project) {
   render(store.get());
 }
 
+// ---- Variations ---------------------------------------------------------------
+
+const variationClient = new SolverClient();
+let variationRun = 0;
+
+async function openVariations() {
+  const { project } = store.get();
+  await refreshPhoto(project);
+  if (!targetLum) return toast(t('nothingYet'));
+  const lum = targetLum;
+  const dialog = $<HTMLDialogElement>('variations');
+  const grid = $('variationsGrid');
+  const s = project.settings;
+  const current = styleOf(s);
+  const run = ++variationRun;
+  grid.innerHTML = '';
+  const cards = STYLES.map((style) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'variation' + (s.shape === 'square' ? ' square' : '') + (style === current ? ' current' : '');
+    b.disabled = true;
+    const c = document.createElement('canvas');
+    c.width = c.height = 400;
+    b.append(c);
+    b.insertAdjacentHTML('beforeend', `<b>${t(`style_${style.id}` as Key)}</b><small>${t('variationsSolving')}</small>`);
+    grid.append(b);
+    return { style, b, c };
+  });
+  dialog.returnValue = '';
+  dialog.showModal();
+  dialog.addEventListener('close', () => { if (variationRun === run) variationClient.cancel(); }, { once: true });
+
+  const importance = store.get().prefs.faces && faces ? (await faces).weights : null;
+  const ns = getNails(s);
+  for (const card of cards) {
+    if (variationRun !== run || !dialog.open) return;
+    let result;
+    try {
+      result = await variationClient.run(buildJob(s, card.style, lum, importance), () => {});
+    } catch (e) {
+      if (e instanceof Cancelled) return;
+      throw e;
+    }
+    const snap = Board2D.snapshot({ settings: s, nails: ns, seq: result.seq, upto: result.seq.length - 1, guide: false, view: 'thread', photo: null }, 400);
+    card.c.getContext('2d')!.drawImage(snap, 0, 0);
+    card.b.querySelector('small')!.textContent = `${num(result.seq.length - 1)} ${t('stringsWord')} · ${num(threadLength(ns, result.seq, s.boardCm))} m`;
+    card.b.disabled = false;
+    const seq = result.seq;
+    card.b.addEventListener('click', async () => {
+      dialog.close();
+      if (!(await confirmReset())) return;
+      stopPlaying();
+      const { grid: g, over, sharpen: sh } = card.style;
+      store.set((st) => ({
+        project: { ...st.project, settings: { ...st.project.settings, grid: g, over, sharpen: sh }, seq, step: 0, model: MODEL },
+        solve: { running: false, ms: result.ms, exhausted: result.exhausted, error: null },
+      }));
+    });
+  }
+}
+$('variationsBtn').addEventListener('click', openVariations);
+
 // ---- Toast ------------------------------------------------------------------
 
 let toastTimer = 0;
@@ -543,8 +609,10 @@ function render(st: State) {
     $('statThread').textContent = `${num(threadLength(ns, p.seq, s.boardCm))} m`;
     $('statNails').textContent = `${num(use.filter((u) => u > 0).length)} / ${num(ns.length)}`;
     $('statBusiest').textContent = `#${busiest + 1} · ${use[busiest]}×`;
+    const st = styleOf(s);
+    $('statStyle').textContent = st ? t(`style_${st.id}` as Key) : t('styleCustom');
   } else {
-    ['statThread', 'statNails', 'statBusiest'].forEach((id) => ($(id).textContent = '–'));
+    ['statThread', 'statNails', 'statBusiest', 'statStyle'].forEach((id) => ($(id).textContent = '–'));
   }
 
   // Status chip (design mode)

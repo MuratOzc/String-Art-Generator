@@ -19,6 +19,8 @@ Everything runs in your browser. Your photos never leave your computer.
 - Pick a round or square board, its size, the number of nails and the thread thickness.
   The pattern updates by itself every time you change something.
 - Compare the result with the photo side by side, or turn the board around in 3D.
+- **Try variations** solves the same photo in eight styles and shows them side by side.
+  Different photos suit different styles; click the one you like to use it.
 - **Face detail** finds faces in the photo and puts extra care into the eyes, nose and
   mouth. You can turn it off.
 

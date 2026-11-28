@@ -116,7 +116,9 @@
               <dt data-i18n="threadNeeded"></dt><dd id="statThread">–</dd>
               <dt data-i18n="nailsUsed"></dt><dd id="statNails">–</dd>
               <dt data-i18n="busiestNail"></dt><dd id="statBusiest">–</dd>
+              <dt data-i18n="style"></dt><dd id="statStyle">–</dd>
             </dl>
+            <button class="chip wide variations-btn" id="variationsBtn" data-i18n="tryVariations"></button>
           </section>
         </div>
 
@@ -187,6 +189,18 @@
             <button value="apply" class="chip primary" data-i18n="apply"></button>
           </div>
         </div>
+      </form>
+    </dialog>
+
+    <dialog class="card dialog variations" id="variations">
+      <form method="dialog">
+        <div class="variations-head">
+          <h5 data-i18n="variationsTitle"></h5>
+          <span class="grow"></span>
+          <button value="cancel" class="chip" data-i18n="cancel"></button>
+        </div>
+        <p class="hint" data-i18n="variationsHint"></p>
+        <div class="variations-grid" id="variationsGrid"></div>
       </form>
     </dialog>
 

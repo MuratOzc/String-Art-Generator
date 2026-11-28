@@ -15,7 +15,34 @@ export interface Settings {
   darkBoard: boolean;
   /** Where nail 0 sits; only differs from -90 for version 1 projects. */
   startDeg: number;
+  /** Solver grid size in pixels (200, 300 or 600). */
+  grid: number;
+  /** Error weight where the thread is darker than the photo. */
+  over: number;
+  /** Sharpening amount applied to the photo before solving. */
+  sharpen: number;
 }
+
+export interface Style {
+  id: string;
+  grid: number;
+  over: number;
+  sharpen: number;
+}
+
+/** Solver styles offered by "Try variations"; the first is the default. */
+export const STYLES: Style[] = [
+  { id: 'balanced', grid: 300, over: 0.3, sharpen: 1.2 },
+  { id: 'detailed', grid: 600, over: 0.6, sharpen: 1.2 },
+  { id: 'contrast', grid: 600, over: 1, sharpen: 1.2 },
+  { id: 'dense', grid: 600, over: 0.3, sharpen: 1.2 },
+  { id: 'bold', grid: 300, over: 1, sharpen: 1.2 },
+  { id: 'smooth', grid: 300, over: 0.6, sharpen: 1.2 },
+  { id: 'coarse', grid: 200, over: 1, sharpen: 1.2 },
+  { id: 'soft', grid: 300, over: 0.3, sharpen: 0 },
+];
+
+export const styleOf = (s: Settings) => STYLES.find((t) => t.grid === s.grid && t.over === s.over && t.sharpen === s.sharpen);
 
 export interface ImageState {
   src: string;
@@ -39,7 +66,7 @@ export interface Project {
  * Bump when the solver or its defaults change enough that saved sequences
  * should be re-solved.
  */
-export const MODEL = 3;
+export const MODEL = 4;
 
 export type View = 'thread' | 'photo' | 'split' | '3d';
 export type Mode = 'design' | 'build';
@@ -80,6 +107,9 @@ export const DEFAULT_SETTINGS: Settings = {
   boardCm: 60,
   darkBoard: false,
   startDeg: -90,
+  grid: STYLES[0].grid,
+  over: STYLES[0].over,
+  sharpen: STYLES[0].sharpen,
 };
 
 export const LIMITS = {
@@ -107,8 +137,14 @@ export function createStore(initialPrefs: Prefs) {
   // Projects from an older model keep their photo and board, take the
   // current thread defaults and are re-solved.
   if (saved.project && saved.project.model !== MODEL) {
-    const { nails, lines, minSkip, threadMm } = DEFAULT_SETTINGS;
-    saved.project = { ...saved.project, settings: { ...saved.project.settings, nails, lines, minSkip, threadMm }, seq: [], step: 0, model: MODEL };
+    const { nails, lines, minSkip, threadMm, grid, over, sharpen } = DEFAULT_SETTINGS;
+    saved.project = {
+      ...saved.project,
+      settings: { ...saved.project.settings, nails, lines, minSkip, threadMm, grid, over, sharpen },
+      seq: [],
+      step: 0,
+      model: MODEL,
+    };
   }
   let state: State = {
     project: {

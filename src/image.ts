@@ -151,6 +151,20 @@ export function sharpen(lum: Float32Array, size: number, amount: number, radius:
   return out;
 }
 
+/** Average k×k blocks of a size×size grid (size must be a multiple of k). */
+export function downsample(src: Float32Array, size: number, k: number): Float32Array {
+  if (k === 1) return src;
+  const n = size / k;
+  const out = new Float32Array(n * n);
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      let t = 0;
+      for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) t += src[(y * k + j) * size + x * k + i];
+      out[y * n + x] = t / (k * k);
+    }
+  return out;
+}
+
 /** Luminance → an image canvas (for previews and the Photo view). */
 export function lumToCanvas(lum: Float32Array, size: number): HTMLCanvasElement {
   const c = document.createElement('canvas');

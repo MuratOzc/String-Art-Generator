@@ -229,6 +229,20 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 0; bo
 .dialog-actions { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
 .dialog .chip:not(.primary) { background: var(--sunken); }
 .confirm form { padding: 20px; width: 380px; max-width: 100%; }
+.variations-btn { margin-top: 14px; }
+.variations form { padding: 18px; width: min(1000px, calc(100vw - 24px)); }
+.variations-head { display: flex; align-items: center; gap: 10px; }
+.variations-head h5 { margin: 0; }
+.variations .hint { padding: 4px 0 14px; }
+.variations-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; max-height: 70vh; overflow-y: auto; }
+.variation { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 12px; background: var(--sunken); text-align: left; }
+.variation:hover:not(:disabled) { outline: 2px solid var(--accent); }
+.variation.current { outline: 2px solid var(--ink); }
+.variation:disabled { cursor: progress; }
+.variation canvas { width: 100%; aspect-ratio: 1; border-radius: 50%; background: var(--card); }
+.variation.square canvas { border-radius: 6px; }
+.variation b { font-weight: 600; }
+.variation small { color: var(--muted); font-family: var(--mono); font-size: 11px; }
 .confirm p { margin: 0; color: var(--ink-2); line-height: 1.5; }
 
 .cropper-body { display: grid; grid-template-columns: auto 280px; }

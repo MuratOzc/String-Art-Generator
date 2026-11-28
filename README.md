@@ -45,18 +45,19 @@ The app is in English and Turkish, with light and dark themes.
   the board comes out far clearer than a face in a wide shot.
 - **Clear light and dark areas help.** Flat logos and drawings with big solid areas don't
   work well, because the thread can't make solid black or keep thin white lines clean.
-- **The defaults are tuned for detail:** 400 nails, 0.12 mm thread and up to 8,000 strings
-  on a 60 cm board. Fewer nails or thicker thread lose detail quickly.
-- **Building takes time.** The app tells you how many strings and how much thread a
-  pattern needs. A detailed portrait is several thousand strings and a few kilometres of
-  thread. A bigger board gives you more room between nails.
+- **Set the thread to what you'll really use.** The defaults are 400 nails, 0.5 mm thread
+  and 2,500 strings on a 60 cm board. Thinner thread and more strings show finer detail.
+- **You don't have to use every string.** The pattern stops by itself once more strings
+  wouldn't help. If it already looks good earlier, just stop building there.
+- **The app tells you how many strings and how much thread a pattern needs.** A bigger
+  board gives you more room between nails.
 
 ## How it works
 
 It picks one string at a time. From the nail the thread is on, it looks at every nail it
 could go to next and picks the one whose string makes the picture most like the photo.
-Then it does the same from that nail, again and again, until no string would make the
-picture any closer to the photo.
+Then it does the same from that nail, again and again, until it reaches the number of
+strings you set, or until no string would make the picture any closer to the photo.
 
 A few things make the result look like real thread:
 
@@ -67,8 +68,8 @@ A few things make the result look like real thread:
 - The photo is sharpened a little first, because thread can only show edges the photo has.
 
 The part that picks strings is written in Rust and runs in the background, so the page
-stays responsive while it works. A portrait usually takes 5 to 20 seconds, depending on
-the photo and the computer.
+stays responsive while it works. A pattern usually takes a few seconds; more nails and
+strings take longer.
 
 ## Run it yourself
 

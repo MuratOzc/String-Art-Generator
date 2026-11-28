@@ -13,7 +13,7 @@ export interface Settings {
   boardCm: number;
   /** Light thread on a dark board instead of dark on light. */
   darkBoard: boolean;
-  /** Where nail 0 sits; only differs from -90 for imported old projects. */
+  /** Where nail 0 sits; only differs from -90 for version 1 projects. */
   startDeg: number;
 }
 
@@ -36,10 +36,10 @@ export interface Project {
 }
 
 /**
- * Bump when the solver changes enough that saved sequences should be
- * re-solved. 2 = saturating thread model with fine-thread defaults.
+ * Bump when the solver or its defaults change enough that saved sequences
+ * should be re-solved.
  */
-export const MODEL = 2;
+export const MODEL = 3;
 
 export type View = 'thread' | 'photo' | 'split' | '3d';
 export type Mode = 'design' | 'build';
@@ -74,9 +74,9 @@ export interface State {
 export const DEFAULT_SETTINGS: Settings = {
   shape: 'circle',
   nails: 400,
-  lines: 8000,
+  lines: 2500,
   minSkip: 33,
-  threadMm: 0.12,
+  threadMm: 0.5,
   boardCm: 60,
   darkBoard: false,
   startDeg: -90,
@@ -104,8 +104,8 @@ function load(): Partial<{ project: Project; prefs: Prefs }> {
 
 export function createStore(initialPrefs: Prefs) {
   const saved = load();
-  // Projects from an older solver: keep the photo and board, but move to the
-  // new thread defaults and re-solve.
+  // Projects from an older model keep their photo and board, take the
+  // current thread defaults and are re-solved.
   if (saved.project && saved.project.model !== MODEL) {
     const { nails, lines, minSkip, threadMm } = DEFAULT_SETTINGS;
     saved.project = { ...saved.project, settings: { ...saved.project.settings, nails, lines, minSkip, threadMm }, seq: [], step: 0, model: MODEL };

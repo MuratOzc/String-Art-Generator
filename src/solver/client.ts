@@ -4,7 +4,7 @@ export type SolveJob = Omit<SolveRequest, 'id'>;
 
 export interface SolveResult {
   seq: number[];
-  /** True when the solver stopped early because nothing was left to draw. */
+  /** True when the solver stopped before `lines` because no string improved the image. */
   exhausted: boolean;
   ms: number;
 }

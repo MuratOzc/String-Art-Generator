@@ -1,27 +1,20 @@
 //! Greedy string-art solver.
 //!
-//! The photo becomes a square grid of target darkness values (0 = white,
-//! 1 = black). Each step looks at every nail reachable from the current one,
-//! scores the straight string to it by how much it would reduce the error
-//! between the target and the thread laid so far, and lays the best one.
+//! The photo is a square grid of target darkness values (0 = white,
+//! 1 = black). Each step scores every string from the current nail by how
+//! much it reduces the error between the target and the thread so far, and
+//! lays the best one.
 //!
-//! The model:
-//! - Strings are rasterised with anti-aliasing: each sample is split across
-//!   the two nearest pixels on the minor axis, so a thin thread is partial
-//!   cover of a pixel.
-//! - Thread is opaque, so overlapping strings saturate toward black: a string
-//!   covering `a` of a pixel that is `d` dark makes it `d + (1 − d)·a` dark.
-//!   (Adding darkness linearly instead makes the solver think dark areas are
-//!   finished far too early.)
-//! - Error is squared, but a pixel already darker than the target counts at
-//!   `over` (< 1) of the weight, so strings may cross light areas a little to
-//!   build up dark ones.
-//! - Candidates are ranked by a one-read-per-pixel estimate and the few best
-//!   are scored exactly (see [`Solver::choose`]).
+//! - Strings are rasterised with anti-aliasing, so a thin thread covers part
+//!   of a pixel.
+//! - Overlapping strings saturate toward black: a string covering `a` of a
+//!   pixel that is `d` dark makes it `d + (1 − d)·a` dark.
+//! - Error is squared; pixels darker than the target count at `over` (< 1).
+//! - Candidates are ranked by a fast estimate and the best few are scored
+//!   exactly (see [`Solver::choose`]).
 //!
-//! The crate is built as a dependency-free `cdylib` for `wasm32-unknown-unknown`
-//! and exposes a tiny C ABI (see the bottom of this file), so the browser can
-//! load it with plain `WebAssembly.instantiate`: no bindgen, no glue code.
+//! Built as a dependency-free `cdylib` for `wasm32-unknown-unknown` with a
+//! small C ABI at the bottom of this file.
 
 /// Weight of the squared error where the thread is darker than the target.
 pub const DEFAULT_OVER: f32 = 0.3;
@@ -36,18 +29,15 @@ pub struct Solver {
     want: Vec<f32>,
     /// Per pixel: 1 − darkness, the uncovered share left.
     open: Vec<f32>,
-    /// Per pixel: how much its error counts (1 = normal). Lets faces, eyes
-    /// and mouths pull more strings than background.
+    /// Per pixel: how much its error counts (1 = normal).
     importance: Vec<f32>,
-    /// Per pixel: weighted error reduction if a string covered it fully (w = 1).
-    /// Thread covers only a small share of a pixel, so a string's effect is
-    /// almost exactly proportional to w, and Σ w·unit ranks candidates with
-    /// one read per pixel. The finalists are then scored exactly.
+    /// Per pixel: weighted error reduction if a string covered it fully
+    /// (w = 1). A string's effect is close to proportional to w, so Σ w·unit
+    /// is a cheap estimate of its score.
     unit: Vec<f32>,
     nails: Vec<(f32, f32)>,
-    /// Bitmask of the board edges each nail sits on (square boards).
-    /// Two nails sharing an edge would make a string lying flat along the
-    /// frame, so such pairs are never chosen. Round boards use 0.
+    /// Bitmask of the board edges each nail sits on (square boards; 0 on
+    /// round ones). Nails sharing an edge are never connected.
     edges: Vec<u8>,
     min_skip: usize,
     /// Share of a pixel one string covers when it passes fully through it.
@@ -343,7 +333,7 @@ pub unsafe extern "C" fn sa_replay(s: *mut Solver, seq: *const u16, len: usize) 
 }
 
 /// Run up to `max` steps, writing chosen nails to `out`. Returns how many
-/// were written; fewer than `max` means the image is done.
+/// were written; fewer than `max` means no string would improve the image.
 ///
 /// # Safety
 /// `s` from `sa_new`; `out` has room for `max` u16 values.

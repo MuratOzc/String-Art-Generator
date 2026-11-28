@@ -7,8 +7,8 @@ import { fileToDataUrl, loadImage, luminance, lumToCanvas, sharpen, stretch, toT
 import { faceMap, type FaceMap } from './faces';
 import { Board2D } from './render/board2d';
 import type { Board3D } from './render/board3d';
-import { Cancelled, SolverClient } from './solver/client';
-import { createStore, LIMITS, MODEL, STYLES, styleOf, type Project, type Settings, type State, type StyleParams, type View } from './store';
+import { Cancelled, SolverClient, type SolveResult } from './solver/client';
+import { createStore, LIMITS, MODEL, STYLES, type Project, type Settings, type State, type StyleParams, type View } from './store';
 import { Field } from './ui/field';
 import { openCropper } from './ui/cropper';
 import { canSpeak, speak } from './voice';
@@ -463,7 +463,37 @@ async function loadProject(p: Project) {
 const variationClient = new SolverClient();
 let variationRun = 0;
 
-async function openVariations() {
+interface Variation {
+  label: string;
+  params: StyleParams;
+  /** Already solved (the card "More like this" was opened from). */
+  done?: SolveResult;
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const round2 = (v: number) => Math.round(v * 100) / 100;
+/** Standard normal sample (Box–Muller). */
+const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+
+/** A random style near `p`. */
+function mutate(p: StyleParams): StyleParams {
+  const grids = [200, 300, 600];
+  return {
+    grid: Math.random() < 0.6 ? p.grid : grids[Math.floor(Math.random() * grids.length)],
+    over: round2(clamp(p.over * Math.exp(0.5 * gauss()), 0.1, 1)),
+    sharpen: round2(clamp(p.sharpen + 0.6 * gauss(), 0, 3)),
+    density: round2(clamp(p.density * Math.exp(0.35 * gauss()), 0.6, 4)),
+    levels: clamp(Math.round((p.levels + gauss()) * 2) / 2, 0, 5),
+    gamma: round2(clamp(p.gamma * Math.exp(0.2 * gauss()), 0.5, 2)),
+  };
+}
+
+const styleName = (p: StyleParams) => {
+  const st = STYLES.find((t) => (['grid', 'over', 'sharpen', 'density', 'levels', 'gamma'] as const).every((k) => t[k] === p[k]));
+  return st ? t(`style_${st.id}` as Key) : null;
+};
+
+async function openVariations(list?: Variation[]) {
   const { project } = store.get();
   await refreshPhoto(project);
   if (!targetLum) return toast(t('nothingYet'));
@@ -471,54 +501,88 @@ async function openVariations() {
   const dialog = $<HTMLDialogElement>('variations');
   const grid = $('variationsGrid');
   const s = project.settings;
-  const current = styleOf(s);
   const run = ++variationRun;
+  variationClient.cancel();
+  const items: Variation[] = list ?? STYLES.map(({ id, ...params }) => ({ label: t(`style_${id}` as Key), params }));
+
   grid.innerHTML = '';
-  const cards = STYLES.map((style) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'variation' + (s.shape === 'square' ? ' square' : '') + (style === current ? ' current' : '');
-    b.disabled = true;
+  grid.scrollTop = 0;
+  const cards = items.map((item) => {
+    const card = document.createElement('div');
+    const isCurrent = (['grid', 'over', 'sharpen', 'density', 'levels', 'gamma'] as const).every((k) => item.params[k] === s[k]);
+    card.className = 'variation' + (s.shape === 'square' ? ' square' : '') + (isCurrent ? ' current' : '');
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'variation-pick';
+    pick.disabled = true;
     const c = document.createElement('canvas');
     c.width = c.height = 400;
-    b.append(c);
-    b.insertAdjacentHTML('beforeend', `<b>${t(`style_${style.id}` as Key)}</b><small>${t('variationsSolving')}</small>`);
-    grid.append(b);
-    return { style, b, c };
+    pick.append(c);
+    pick.insertAdjacentHTML('beforeend', `<b>${item.label}</b><small>${t('variationsSolving')}</small>`);
+    const p = item.params;
+    pick.title = `grid ${p.grid} · over ${p.over} · sharpen ${p.sharpen} · density ${p.density} · levels ${p.levels} · gamma ${p.gamma}`;
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'link muted';
+    more.textContent = t('moreLikeThis');
+    more.disabled = true;
+    card.append(pick, more);
+    grid.append(card);
+    return { item, pick, more, c };
   });
-  dialog.returnValue = '';
-  dialog.showModal();
-  dialog.addEventListener('close', () => { if (variationRun === run) variationClient.cancel(); }, { once: true });
+  if (!dialog.open) {
+    dialog.returnValue = '';
+    dialog.showModal();
+    dialog.addEventListener('close', () => { variationRun++; variationClient.cancel(); }, { once: true });
+  }
 
   const importance = store.get().prefs.faces && faces ? (await faces).weights : null;
   const ns = getNails(s);
+  let n = 0;
   for (const card of cards) {
     if (variationRun !== run || !dialog.open) return;
-    let result;
-    try {
-      result = await variationClient.run(buildJob(s, card.style, lum, importance), () => {});
-    } catch (e) {
-      if (e instanceof Cancelled) return;
-      throw e;
+    let result = card.item.done;
+    if (!result) {
+      try {
+        result = await variationClient.run(buildJob(s, card.item.params, lum, importance), () => {});
+      } catch (e) {
+        if (e instanceof Cancelled) return;
+        throw e;
+      }
     }
-    const snap = Board2D.snapshot({ settings: s, nails: ns, seq: result.seq, upto: result.seq.length - 1, guide: false, view: 'thread', photo: null }, 400);
+    if (variationRun !== run) return;
+    const done = result;
+    const snap = Board2D.snapshot({ settings: s, nails: ns, seq: done.seq, upto: done.seq.length - 1, guide: false, view: 'thread', photo: null }, 400);
     card.c.getContext('2d')!.drawImage(snap, 0, 0);
-    card.b.querySelector('small')!.textContent = `${num(result.seq.length - 1)} ${t('stringsWord')} · ${num(threadLength(ns, result.seq, s.boardCm))} m`;
-    card.b.disabled = false;
-    const seq = result.seq;
-    card.b.addEventListener('click', async () => {
+    card.pick.querySelector('small')!.textContent = `${num(done.seq.length - 1)} ${t('stringsWord')} · ${num(threadLength(ns, done.seq, s.boardCm))} m`;
+    card.pick.disabled = card.more.disabled = false;
+    card.pick.addEventListener('click', async () => {
       dialog.close();
       if (!(await confirmReset())) return;
       stopPlaying();
-      const { id: _id, ...params } = card.style;
       store.set((st) => ({
-        project: { ...st.project, settings: { ...st.project.settings, ...params }, seq, step: 0, model: MODEL },
-        solve: { running: false, ms: result.ms, exhausted: result.exhausted, error: null },
+        project: { ...st.project, settings: { ...st.project.settings, ...card.item.params }, seq: done.seq, step: 0, model: MODEL },
+        solve: { running: false, ms: done.ms, exhausted: done.exhausted, error: null },
       }));
     });
+    card.more.addEventListener('click', () => {
+      const base = card.item;
+      const seen = new Set([JSON.stringify(base.params)]);
+      const kids: Variation[] = [];
+      for (let tries = 0; kids.length < 8 && tries < 100; tries++) {
+        const params = mutate(base.params);
+        const key = JSON.stringify(params);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        kids.push({ label: `${base.label} · ${kids.length + 1}`, params });
+      }
+      openVariations([{ ...base, done }, ...kids]);
+    });
+    n++;
   }
+  return n;
 }
-$('variationsBtn').addEventListener('click', openVariations);
+$('variationsBtn').addEventListener('click', () => openVariations());
 
 // ---- Toast ------------------------------------------------------------------
 
@@ -610,8 +674,7 @@ function render(st: State) {
     $('statThread').textContent = `${num(threadLength(ns, p.seq, s.boardCm))} m`;
     $('statNails').textContent = `${num(use.filter((u) => u > 0).length)} / ${num(ns.length)}`;
     $('statBusiest').textContent = `#${busiest + 1} · ${use[busiest]}×`;
-    const st = styleOf(s);
-    $('statStyle').textContent = st ? t(`style_${st.id}` as Key) : t('styleCustom');
+    $('statStyle').textContent = styleName(s) ?? t('styleCustom');
   } else {
     ['statThread', 'statNails', 'statBusiest', 'statStyle'].forEach((id) => ($(id).textContent = '–'));
   }

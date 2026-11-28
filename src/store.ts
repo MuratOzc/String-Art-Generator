@@ -47,10 +47,15 @@ export const STYLES: Style[] = [
   { id: 'shadows', ...PLAIN, gamma: 1.6 },
   { id: 'edges', ...PLAIN, grid: 600, over: 0.6, sharpen: 3 },
   { id: 'soft', ...PLAIN, grid: 200, sharpen: 0 },
+  { id: 'denseContrast', ...PLAIN, density: 2.5, levels: 2 },
+  { id: 'heavy', ...PLAIN, density: 4 },
+  { id: 'fine', ...PLAIN, grid: 600, density: 1.5 },
+  { id: 'graphic', ...PLAIN, grid: 600, over: 1, sharpen: 2, levels: 4 },
+  { id: 'airy', ...PLAIN, over: 1, gamma: 0.6, levels: 1 },
+  { id: 'dramatic', ...PLAIN, over: 0.6, gamma: 1.4, levels: 2 },
+  { id: 'portrait', ...PLAIN, grid: 600, over: 0.6, sharpen: 2, gamma: 1.2 },
+  { id: 'darkSoft', ...PLAIN, grid: 200, sharpen: 0, density: 2, gamma: 1.3 },
 ];
-
-const STYLE_KEYS = ['grid', 'over', 'sharpen', 'density', 'levels', 'gamma'] as const;
-export const styleOf = (s: Settings) => STYLES.find((t) => STYLE_KEYS.every((k) => t[k] === s[k]));
 
 export interface ImageState {
   src: string;

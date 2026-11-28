@@ -235,10 +235,13 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 0; bo
 .variations-head h5 { margin: 0; }
 .variations .hint { padding: 4px 0 14px; }
 .variations-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; max-height: 70vh; overflow-y: auto; }
-.variation { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 12px; background: var(--sunken); text-align: left; }
-.variation:hover:not(:disabled) { outline: 2px solid var(--accent); }
+.variation { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 12px; background: var(--sunken); }
+.variation:hover:has(.variation-pick:not(:disabled)) { outline: 2px solid var(--accent); }
 .variation.current { outline: 2px solid var(--ink); }
-.variation:disabled { cursor: progress; }
+.variation-pick { display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.variation-pick:disabled { cursor: progress; }
+.variation .link { align-self: flex-start; font-size: 12px; }
+.variation .link:disabled { visibility: hidden; }
 .variation canvas { width: 100%; aspect-ratio: 1; border-radius: 50%; background: var(--card); }
 .variation.square canvas { border-radius: 6px; }
 .variation b { font-weight: 600; }
